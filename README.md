@@ -114,6 +114,7 @@ Never commit a real `.env` or token. `.gitignore` already excludes `.env` files 
 
 - The bot holds a Discord WebSocket gateway connection, which discord.js keeps alive with heartbeats and automatic resume. A built-in watchdog in `src/systems/keepalive.js` recreates the client if Discord sends an unrecoverable close or the connection stays dead, and exits with code 1 after repeated failures so the platform restart policy can restart the process.
 - Railway **Restart Policy**: on paid plans set it to **Always**; on Trial/Free the maximum is **On Failure** with 10 retries, which is enough as long as the process actually exits (the watchdog guarantees that).
+- **Never add a `replicas` count or a second replica.** With a volume attached Railway forbids replicas (the bot would fight itself over the SQLite file). Leave Replicas at 1.
 - Railway **plans**: the 30-day Trial has a one-time $5 credit and stops deployments when the time or credit runs out; the Free plan gives a small monthly credit and sleeps services that have no outbound traffic after a few minutes (a bot's WebSocket keeps it awake while it has credit); the **Hobby** plan ($5/month, includes $5 usage) is the reliable option for an always-on bot. When the bot stops, run `.uptime` or `.ping` to check whether it is online, and check the Railway **Deployments** tab for restart status.
 - `SIGTERM`/`SIGINT` trigger a graceful shutdown that closes the Discord client and the SQLite database cleanly.
 
