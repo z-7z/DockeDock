@@ -10,6 +10,7 @@ const { logEvent, kvBlock, userLine } = require('../systems/modlog');
 const { card, payloadFromCard, escapeText } = require('../utils/ui');
 const { hasPermission } = require('../utils/discord');
 const { moderateMessage } = require('../systems/nsfw');
+const { handleTrapMessage, handleTrapRoomMessage } = require('../systems/traps');
 
 const log = createLogger('MessageCreate');
 const warnedAuthors = new Map(); // `${guildId}:${userId}` -> timestamp
@@ -124,17 +125,26 @@ module.exports = {
       if (!message.guild || message.author?.bot || message.webhookId) return;
       if (message.system) return;
 
-      // 1. Prefix commands.
+      // 1. The spam trap room: EVERY message written there (even one that looks
+      //    like a command) is removed and its writer is kicked.
+      if (await handleTrapRoomMessage(message)) return;
+
+      // 2. Prefix commands.
       const handled = await handleMessage(message, client);
       if (handled) return;
 
-      // 2. Smart invite protection.
+      // 3. Protection traps (flagged spammers, mrbest image trap, hackers trap).
+      //    They run before automode so a trap message always triggers first.
+      const trapped = await handleTrapMessage(message);
+      if (trapped === 'spam' || trapped === 'mrbest' || trapped === 'hackers') return;
+
+      // 3. Smart invite protection.
       if (isAutomodeEnabled(message.guild.id) && message.content) {
         const deleted = await handleAutomode(message, client);
         if (deleted) return;
       }
 
-      // 3. Optional image moderation (does nothing without Sightengine credentials).
+      // 4. Optional image moderation (does nothing without Sightengine credentials).
       await moderateMessage(message);
     } catch (error) {
       log.error('messageCreate handler failed', error);

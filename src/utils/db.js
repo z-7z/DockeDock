@@ -39,6 +39,7 @@ function createMemoryStore() {
   const trustedBots = new Map();
   const trustedInvites = new Map();
   const protectedResources = new Map();
+  const tempBans = new Map();
   let warningSeq = 0;
 
   const pair = (guildId, value) => `${guildId}:${value}`;
@@ -140,6 +141,28 @@ function createMemoryStore() {
     listProtectedResources(guildId, type) {
       return [...protectedResources.values()].filter(r => r.guild_id === guildId && (!type || r.type === type));
     },
+    addTempBan(guildId, userId, expiresAt, reason, moderatorId) {
+      tempBans.set(`${guildId}:${userId}`, {
+        guild_id: guildId,
+        user_id: userId,
+        expires_at: expiresAt,
+        reason: reason || '',
+        moderator_id: moderatorId || null,
+        created_at: Date.now(),
+      });
+    },
+    getTempBan(guildId, userId) {
+      return tempBans.get(`${guildId}:${userId}`) || null;
+    },
+    removeTempBan(guildId, userId) {
+      return tempBans.delete(`${guildId}:${userId}`);
+    },
+    listTempBans(guildId) {
+      return [...tempBans.values()].filter(r => r.guild_id === guildId);
+    },
+    listAllTempBans() {
+      return [...tempBans.values()];
+    },
     close() {},
   };
 }
@@ -202,6 +225,17 @@ class SqliteStore {
         PRIMARY KEY (guild_id, type, resource_id)
       );
       CREATE INDEX IF NOT EXISTS idx_protected_guild_type ON protected_resources (guild_id, type);
+
+      CREATE TABLE IF NOT EXISTS temp_bans (
+        guild_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        reason TEXT NOT NULL,
+        moderator_id TEXT,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (guild_id, user_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_temp_bans_expires ON temp_bans (expires_at);
     `);
   }
 
@@ -335,6 +369,37 @@ class SqliteStore {
         .all(guildId, type);
     }
     return this.db.prepare('SELECT * FROM protected_resources WHERE guild_id = ? ORDER BY created_at ASC').all(guildId);
+  }
+
+  addTempBan(guildId, userId, expiresAt, reason, moderatorId) {
+    this.db
+      .prepare(
+        `INSERT INTO temp_bans (guild_id, user_id, expires_at, reason, moderator_id, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(guild_id, user_id) DO UPDATE SET
+           expires_at = excluded.expires_at,
+           reason = excluded.reason,
+           moderator_id = excluded.moderator_id,
+           created_at = excluded.created_at`,
+      )
+      .run(guildId, userId, expiresAt, reason || '', moderatorId || null, Date.now());
+  }
+
+  getTempBan(guildId, userId) {
+    return this.db.prepare('SELECT * FROM temp_bans WHERE guild_id = ? AND user_id = ?').get(guildId, userId) || null;
+  }
+
+  removeTempBan(guildId, userId) {
+    const info = this.db.prepare('DELETE FROM temp_bans WHERE guild_id = ? AND user_id = ?').run(guildId, userId);
+    return info.changes > 0;
+  }
+
+  listTempBans(guildId) {
+    return this.db.prepare('SELECT * FROM temp_bans WHERE guild_id = ? ORDER BY expires_at ASC').all(guildId);
+  }
+
+  listAllTempBans() {
+    return this.db.prepare('SELECT * FROM temp_bans ORDER BY expires_at ASC').all();
   }
 
   close() {
@@ -478,6 +543,32 @@ function clearWarnings(guildId, userId) {
   return safeDb(db => db.clearWarnings(guildId, userId), 0);
 }
 
+function addTempBan(guildId, userId, expiresAt, reason, moderatorId) {
+  return safeDb(
+    db => {
+      db.addTempBan(guildId, userId, expiresAt, reason, moderatorId);
+      return true;
+    },
+    false,
+  );
+}
+
+function getTempBan(guildId, userId) {
+  return safeDb(db => db.getTempBan(guildId, userId), null);
+}
+
+function removeTempBan(guildId, userId) {
+  return safeDb(db => db.removeTempBan(guildId, userId), false);
+}
+
+function listTempBans(guildId) {
+  return safeDb(db => db.listTempBans(guildId), []);
+}
+
+function listAllTempBans() {
+  return safeDb(db => db.listAllTempBans(), []);
+}
+
 module.exports = {
   initDatabase,
   getDatabase,
@@ -503,4 +594,9 @@ module.exports = {
   getWarningById,
   removeWarning,
   clearWarnings,
+  addTempBan,
+  getTempBan,
+  removeTempBan,
+  listTempBans,
+  listAllTempBans,
 };

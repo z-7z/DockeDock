@@ -17,6 +17,15 @@ const KEYS = {
   JOINS_PER_MINUTE_LIMIT: 'joins_per_minute_limit',
   PREFIX_OVERRIDE: 'prefix_override',
   KILL_DELETE_CHILDREN: 'kill_delete_children',
+  STEAL_FORMAT: 'steal_name_format',
+  TRAP_SPAM_ENABLED: 'trap_spam_enabled',
+  TRAP_SPAM_CHANNEL: 'trap_spam_channel_id',
+  TRAP_SPAM_NAME: 'trap_spam_name',
+  TRAP_SPAM_ACTIVATED: 'trap_spam_activated_at',
+  TRAP_SPAM_WARNING_MSG: 'trap_spam_warning_message',
+  TRAP_MRBEST_ENABLED: 'trap_mrbest_enabled',
+  TRAP_HACKERS_ENABLED: 'trap_hackers_enabled',
+  TRAP_HACKERS_DURATION: 'trap_hackers_duration_seconds',
 };
 
 function getSetting(guildId, key, fallback = null) {
@@ -104,6 +113,74 @@ function setPrefix(guildId, prefix) {
   return setSetting(guildId, KEYS.PREFIX_OVERRIDE, prefix);
 }
 
+// ---------------------------------------------------------------- traps
+
+function isTrapEnabled(guildId, type) {
+  const key = type === 'spam' ? KEYS.TRAP_SPAM_ENABLED : type === 'mrbest' ? KEYS.TRAP_MRBEST_ENABLED : KEYS.TRAP_HACKERS_ENABLED;
+  return getSetting(guildId, key, false) === true;
+}
+
+function setTrapEnabled(guildId, type, enabled) {
+  const key = type === 'spam' ? KEYS.TRAP_SPAM_ENABLED : type === 'mrbest' ? KEYS.TRAP_MRBEST_ENABLED : KEYS.TRAP_HACKERS_ENABLED;
+  return setSetting(guildId, key, Boolean(enabled));
+}
+
+function getTrapSpamChannelId(guildId) {
+  const value = getSetting(guildId, KEYS.TRAP_SPAM_CHANNEL, null);
+  return typeof value === 'string' && value.length ? value : null;
+}
+
+function setTrapSpamChannelId(guildId, channelId) {
+  return setSetting(guildId, KEYS.TRAP_SPAM_CHANNEL, channelId || null);
+}
+
+function getTrapSpamName(guildId) {
+  const value = getSetting(guildId, KEYS.TRAP_SPAM_NAME, null);
+  return typeof value === 'string' && value.trim().length ? value.trim() : null;
+}
+
+function setTrapSpamName(guildId, name) {
+  return setSetting(guildId, KEYS.TRAP_SPAM_NAME, name || null);
+}
+
+function getTrapSpamActivatedAt(guildId) {
+  const value = getSetting(guildId, KEYS.TRAP_SPAM_ACTIVATED, 0);
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+function setTrapSpamActivatedAt(guildId, ms) {
+  return setSetting(guildId, KEYS.TRAP_SPAM_ACTIVATED, Number(ms) || 0);
+}
+
+function getTrapSpamWarningMessageId(guildId) {
+  const value = getSetting(guildId, KEYS.TRAP_SPAM_WARNING_MSG, null);
+  return typeof value === 'string' && value.length ? value : null;
+}
+
+function setTrapSpamWarningMessageId(guildId, messageId) {
+  return setSetting(guildId, KEYS.TRAP_SPAM_WARNING_MSG, messageId || null);
+}
+
+function getHackersBanDurationSeconds(guildId) {
+  const value = getSetting(guildId, KEYS.TRAP_HACKERS_DURATION, 0);
+  if (typeof value === 'number' && Number.isFinite(value) && value >= 60) return value;
+  return 24 * 60 * 60;
+}
+
+function setHackersBanDurationSeconds(guildId, seconds) {
+  return setSetting(guildId, KEYS.TRAP_HACKERS_DURATION, Number(seconds) || 0);
+}
+
+function getStealFormat(guildId) {
+  const value = getSetting(guildId, KEYS.STEAL_FORMAT, null);
+  if (typeof value === 'string' && value.trim().length && value.trim().length <= 80) return value.trim();
+  return null;
+}
+
+function setStealFormat(guildId, format) {
+  return setSetting(guildId, KEYS.STEAL_FORMAT, format);
+}
+
 module.exports = {
   KEYS,
   getSetting,
@@ -125,4 +202,18 @@ module.exports = {
   setJoinRateLimit,
   getPrefix,
   setPrefix,
+  getStealFormat,
+  setStealFormat,
+  isTrapEnabled,
+  setTrapEnabled,
+  getTrapSpamChannelId,
+  setTrapSpamChannelId,
+  getTrapSpamName,
+  setTrapSpamName,
+  getTrapSpamActivatedAt,
+  setTrapSpamActivatedAt,
+  getTrapSpamWarningMessageId,
+  setTrapSpamWarningMessageId,
+  getHackersBanDurationSeconds,
+  setHackersBanDurationSeconds,
 };
