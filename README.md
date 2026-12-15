@@ -1,1 +1,142 @@
 # DockeDock
+
+DockeDock is a prefix-command Discord system bot for a Deobfuscation community: moderation, roles, protection, information, utility and a controlled server cleanup flow.
+
+- **Prefix commands only**: default prefix `.` (configurable with `PREFIX`).
+- **Components V2 only**: every bot response is a V2 container with text displays, buttons and select menus. No classic embeds, no content messages.
+- **Branding**: the single custom Docke emoji `<:Docke:1582400428161630248>` appears only at the start of embed titles, exactly once, and is automatically omitted if the emoji is not available. Colors: success green, error red, warning amber, info dark orange, neutral gray. Footer: `DockeDock System`.
+- **Persistence**: SQLite at `/data/dockedock.sqlite` on Railway (automatically falls back to `./data/dockedock.sqlite` locally).
+- **Reliability**: every destructive action re-checks permissions and role hierarchy, never reports fake success, and reports real results.
+
+## Commands
+
+### Moderation
+
+| Command | Description |
+| --- | --- |
+| `.ban @user [reason]` | Ban a member after hierarchy and permission checks, with DM notification and logging. |
+| `.kick @user [reason]` | Kick a member after hierarchy and permission checks. |
+| `.warn @user <reason>` | Store a warning in SQLite and notify the member. |
+| `.warnings @user` | List stored warnings with IDs. |
+| `.unwarn @user <id>` | Remove a stored warning by ID. |
+| `.timeout @user <duration> [reason]` | Timeout a member (30s–28d; durations like `10m`, `1h30m`, `2d`). |
+| `.delete <count> [@user]` | Delete up to 100 recent messages, skipping messages older than 14 days. |
+| `.call @user <message>` | Send a private staff notification to a user (per-user cooldown). |
+
+### Roles
+
+| Command | Description |
+| --- | --- |
+| `.role @user @role [reason]` | Add a role with hierarchy and escalation protection. |
+| `.unrole @user @role [reason]` | Remove a role with hierarchy protection. |
+| `.mange-r @user` | Interactive Components V2 role manager panel for a member. |
+
+### Protection
+
+| Command | Description |
+| --- | --- |
+| `.automode <on|off|status>` | Invite-only mode: deletes invite links that are not trusted. |
+| `.trustinvite <add|remove|list> [invite]` | Manage trusted invite codes for automode. |
+| `.nsfw <on|off|status|channel #ch>` | Image moderation settings and review channel. |
+| `.antiraid <status|on|off|allow|remove|list|limit|endraid>` | Anti-raid settings and trusted-bot allowlist for kicks on unauthorized bot joins. |
+
+### Information
+
+`.infouser [@user]`, `.infoserver`, `.avatar [@user]`, `.servericon`, `.membercount`, `.botinfo`, `.uptime`, `.ping`, `.prefix`.
+
+### Utility
+
+`.help [command]`, `.steal <emoji>` (copy a custom emoji into the server with size and slot checks).
+
+### Server Management
+
+| Command | Description |
+| --- | --- |
+| `.setlogs #channel` | Set the moderation log channel. |
+| `.protect <list|add|remove> <type> <resource>` | Protect channels, roles, emojis and stickers from `.kill`. |
+| `.kill` | Controlled cleanup flow with select menus, previews and typed confirmation. |
+
+## `.kill` cleanup flow
+
+`.kill` requires Administrator and is the only destructive bulk command. It never deletes anything until the final confirmation:
+
+1. Choose a resource type: **Rooms**, **Categories**, **Roles**, or **Emojis & Stickers**.
+2. Choose a mode: **Select Specific** or **Delete All**.
+3. Select resources across pages (up to 25 per page) or review the full Delete All list.
+4. Review a preview listing targets and protected resources (the active channel, `@everyone`, managed roles, roles/channels the bot cannot manage, and anything added with `.protect`).
+5. Final confirmation:
+   - **Select Specific**: press `Confirm Delete`.
+   - **Delete All**: press `Confirm Delete`, then type the exact phrase in the modal (`DELETE ALL ROOMS`, `DELETE ALL CATEGORIES`, `DELETE ALL ROLES`, `DELETE ALL EMOJIS`, or the `... AND CHILDREN` / `... AND STICKERS` variants).
+6. Results report what was actually deleted, failed and skipped. Confirmation windows expire after 2 minutes and panels after 3 minutes; `Cancel` works at every stage.
+
+## Setup
+
+### 1. Discord Developer Portal
+
+1. Create an application at <https://discord.com/developers/applications> and add a bot.
+2. On the **Bot** tab enable the privileged intents:
+   - **Message Content Intent** (prefix commands, invite and image moderation)
+   - **Server Members Intent** (join/leave events, anti-raid, role manager)
+3. Copy the bot token.
+4. Invite the bot with the `bot` scope and the permissions it needs (Administrator is simplest; otherwise View Channels, Send Messages, Manage Messages, Manage Roles, Kick Members, Ban Members, Moderate Members, Manage Channels, Manage Expressions, Manage Guild, Read Message History, Embed Links, Attach Files).
+
+### 2. Environment variables
+
+Set these in Railway **Variables** (or a local `.env` copied from `.env.example`):
+
+| Variable | Required | Description |
+| --- | --- | --- |
+| `DISCORD_TOKEN` | Yes | Bot token from the Developer Portal. |
+| `PREFIX` | No | Command prefix. Default `.`. |
+| `OWNER_ID` | No | Your Discord user ID; bypasses command cooldowns. |
+| `NSFW_API_KEY` | No | Image moderation API key (DeepAI-compatible). Empty disables image moderation. |
+| `NSFW_API_URL` | No | Default `https://api.deepai.org/api/nsfw-detector`. |
+| `NSFW_HIGH_THRESHOLD` | No | Automatic deletion threshold. Default `0.85`. |
+| `NSFW_REVIEW_THRESHOLD` | No | Review threshold. Default `0.5`. |
+| `DATABASE_PATH` | No | Override SQLite path. Railway uses `/data/dockedock.sqlite` automatically when `/data` exists. |
+| `RAID_MODE_MINUTES` | No | Raid mode duration after a join spike. Default `10`. |
+| `LOG_LEVEL` | No | `debug`, `info`, `warn`, `error`. Default `info`. |
+
+Never commit a real `.env` or token. `.gitignore` already excludes `.env` files and SQLite data.
+
+### 3. Railway
+
+1. Push this repository to GitHub and create a new Railway project from the repo (or run `railway up`).
+2. Railway detects Node.js (`package.json`, Node 22 via `.node-version`). Build command `npm install`; start command `npm start` (`node index.js`).
+3. Add a **Volume** mounted at `/data` so the SQLite database survives redeploys. The bot automatically writes `/data/dockedock.sqlite`.
+4. Add `DISCORD_TOKEN` (and optionally the other variables above) under **Variables**.
+5. Deploy. The logs should show `SQLite database ready`, `Loaded ... commands`, `Logged in as ...` and `DockeDock is ready`.
+
+Local run:
+
+```bash
+npm install
+cp .env.example .env   # fill DISCORD_TOKEN
+npm start
+```
+
+## Image moderation
+
+Image moderation is opt-in per server (`.nsfw on`) and requires `NSFW_API_KEY`. The bot:
+
+- Downloads images from attachments and image URLs safely (public hosts only, size cap, content-type check).
+- Sends them to the configured classifier and reads a 0–1 NSFW score.
+- Score at or above `NSFW_HIGH_THRESHOLD`: deletes the message and logs the action.
+- Score between `NSFW_REVIEW_THRESHOLD` and `NSFW_HIGH_THRESHOLD`: posts a review card to the configured review channel with **Delete Message** and **Allow Message** buttons for moderators with Manage Messages.
+- API failures or missing configuration never delete anything; the image is left untouched and the failure is logged.
+
+## Persistence
+
+SQLite tables: `settings` (per-guild configuration), `warnings`, `trusted_bots`, `trusted_invites`, and `protected_resources`. If SQLite cannot be opened (for example a read-only filesystem without `/data`), the bot falls back to an in-memory store and logs a warning so it still runs.
+
+## Tests
+
+```bash
+npm test
+```
+
+Runs offline checks for parsing, Components V2 limits, invite validation, SQLite persistence, NSFW thresholds and URL safety, cleanup protection and deletion logic, command loading and role hierarchy rules.
+
+## License
+
+MIT

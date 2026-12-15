@@ -1,0 +1,343 @@
+'use strict';
+
+/**
+ * Command execution checks with a lightweight mock context.
+ * These run offline and verify that info/utility commands build valid
+ * Components V2 payloads and never throw.
+ */
+
+const assert = require('node:assert');
+const path = require('node:path');
+
+process.env.DISCORD_TOKEN = process.env.DISCORD_TOKEN || 'test-token';
+process.env.DATABASE_PATH = path.join(__dirname, '.tmp', 'commands-test.sqlite');
+process.env.NSFW_API_KEY = '';
+process.env.LOG_LEVEL = 'error';
+
+const fs = require('node:fs');
+fs.mkdirSync(path.join(__dirname, '.tmp'), { recursive: true });
+for (const suffix of ['', '-shm', '-wal']) {
+  fs.rmSync(`${process.env.DATABASE_PATH}${suffix}`, { force: true });
+}
+
+function makeGuild(overrides = {}) {
+  const roles = new Map();
+  roles.set('g1', { id: 'g1', name: '@everyone', position: 0, managed: false, permissions: { has: () => false, toArray: () => [] }, members: new Map(), comparePositionTo: () => 0 });
+  roles.set('500000000000000001', { id: '500000000000000001', name: 'Member', position: 1, managed: false, color: 0, permissions: { has: () => false, toArray: () => [] }, members: new Map(), comparePositionTo: () => 0 });
+
+  const guild = {
+    id: 'g1',
+    name: 'Test Server',
+    ownerId: 'owner1',
+    memberCount: 42,
+    premiumTier: 0,
+    premiumSubscriptionCount: 0,
+    createdAt: new Date('2020-01-01T00:00:00Z'),
+    iconURL: () => 'https://cdn.discordapp.com/icons/g1/icon.png?size=1024',
+    bannerURL: () => null,
+    splashURL: () => null,
+    discoverySplashURL: () => null,
+    description: 'A server used for tests',
+    verificationLevel: 1,
+    nsfwLevel: 0,
+    preferredLocale: 'en-US',
+    afkTimeout: 300,
+    systemChannelId: null,
+    rulesChannelId: null,
+    publicUpdatesChannelId: null,
+    roles: {
+      cache: roles,
+      everyone: roles.get('g1'),
+      fetch: async () => roles,
+    },
+    channels: { cache: new Map(), fetch: async () => null },
+    emojis: { cache: new Map(), fetch: async () => new Map() },
+    stickers: { cache: new Map(), fetch: async () => new Map() },
+    members: {
+      cache: new Map(),
+      me: {
+        id: 'bot1',
+        permissions: { has: () => true, toArray: () => [] },
+        roles: { highest: { position: 50, comparePositionTo: () => 1 } },
+      },
+      fetch: async () => null,
+    },
+    ...overrides,
+  };
+  return guild;
+}
+
+function makePayloadRecorder() {
+  const { payloadFromCard } = require('../src/utils/ui');
+  const payloads = [];
+  const reply = async (cardOrPayload, options) => {
+    // Mirror respond.replyCard: wrap containers/cards into a Components V2 payload.
+    const payload = payloadFromCard(cardOrPayload, { ephemeral: options?.ephemeral });
+    payloads.push({ json: payload, card: cardOrPayload, options });
+    return { id: 'msg1', delete: async () => {}, edit: async () => ({}) };
+  };
+  return { payloads, reply };
+}
+
+function makeCtx(command, args, guild, extras = {}) {
+  const { payloads, reply } = makePayloadRecorder();
+  const rawArgs = Array.isArray(args) ? args.join(' ') : String(args || '');
+  const member = {
+    id: 'owner1',
+    user: { id: 'owner1', username: 'tester', tag: 'tester#0001', bot: false, displayAvatarURL: () => 'https://cdn.discordapp.com/avatars/owner1/a.png' },
+    permissions: { has: () => true, toArray: () => [] },
+    roles: { highest: { position: 99, comparePositionTo: () => 1 } },
+  };
+  return {
+    client: {
+      user: { id: 'bot1', username: 'DockeDock', tag: 'DockeDock#0001', displayAvatarURL: () => 'https://cdn.discordapp.com/avatars/bot1/b.png' },
+      uptime: 123456,
+      ws: { ping: 42 },
+      rest: { get: async () => ({}) },
+      guilds: { cache: new Map([['g1', guild]]) },
+    },
+    message: { id: 'm1', reply: async () => ({ id: 'm2', delete: async () => {} }) },
+    guild,
+    member,
+    channel: { id: 'c1', isTextBased: () => true },
+    author: member.user,
+    prefix: '.',
+    command,
+    rawArgs,
+    args: rawArgs.length ? rawArgs.split(/\s+/) : [],
+    reply,
+    beginThinking: () => () => {},
+    isOwner: true,
+    payloads,
+    ...extras,
+  };
+}
+
+function assertValidCardPayload(page) {
+  const json = page.json || page.payload;
+  assert.ok(json, 'expected payload');
+  assert.ok(json.flags & 32768, 'expected Components V2 flag');
+  const text = JSON.stringify(json);
+  assert.ok(!json.content, 'Components V2 payload must not include content');
+  assert.ok(!json.embeds, 'Components V2 payload must not include embeds');
+  assert.ok(text.includes('DockeDock System'), 'expected footer brand');
+  return json;
+}
+
+async function main() {
+  const config = require('../src/config');
+  const { initDatabase, closeDatabase } = require('../src/utils/db');
+  const commands = require('../src/systems/commands');
+  initDatabase(config);
+  commands.loadCommands();
+
+  let failed = 0;
+  const run = async (name, fn) => {
+    try {
+      await fn();
+      console.log(`  ok  ${name}`);
+    } catch (error) {
+      failed += 1;
+      console.log(`FAIL  ${name}\n      ${error.stack?.split('\n').slice(0, 4).join('\n      ')}`);
+    }
+  };
+
+  console.log('\nDockeDock command execution checks\n');
+
+  await run('help lists all categories', async () => {
+    const cmd = commands.getCommand('help');
+    const guild = makeGuild();
+    const ctx = makeCtx(cmd, '', guild);
+    await cmd.execute(ctx);
+    assert.strictEqual(ctx.payloads.length, 1);
+    const json = assertValidCardPayload(ctx.payloads[0]);
+    const text = JSON.stringify(json);
+    for (const category of ['Moderation', 'Roles', 'Protection', 'Information', 'Utility', 'Server Management']) {
+      assert.ok(text.includes(category), `help missing category ${category}`);
+    }
+  });
+
+  await run('help for a single command shows usage', async () => {
+    const cmd = commands.getCommand('help');
+    const ctx = makeCtx(cmd, 'ban', makeGuild());
+    await cmd.execute(ctx);
+    const text = JSON.stringify(assertValidCardPayload(ctx.payloads[0]));
+    assert.ok(text.includes('.ban'));
+    assert.ok(text.includes('Moderation'));
+  });
+
+  await run('botinfo, uptime, ping, prefix, membercount, infoserver, servericon render', async () => {
+    const guild = makeGuild();
+    for (const name of ['botinfo', 'uptime', 'ping', 'prefix', 'membercount', 'infoserver', 'servericon']) {
+      const cmd = commands.getCommand(name);
+      const ctx = makeCtx(cmd, '', guild);
+      // eslint-disable-next-line no-await-in-loop
+      await cmd.execute(ctx);
+      assert.ok(ctx.payloads.length >= 1, `${name} did not reply`);
+      assertValidCardPayload(ctx.payloads[0]);
+    }
+  });
+
+  await run('infouser and avatar render for a member target', async () => {
+    const guild = makeGuild();
+    const target = {
+      id: '123456789012345678',
+      user: {
+        id: '123456789012345678',
+        username: 'target',
+        tag: 'target#0001',
+        bot: false,
+        createdAt: new Date('2021-01-01T00:00:00Z'),
+        displayAvatarURL: () => 'https://cdn.discordapp.com/avatars/123456789012345678/a.png',
+      },
+      displayAvatarURL: () => 'https://cdn.discordapp.com/avatars/123456789012345678/a.png',
+      displayName: 'Target',
+      nickname: null,
+      joinedAt: new Date('2022-01-01T00:00:00Z'),
+      premiumSince: null,
+      roles: { cache: new Map([['500000000000000001', guild.roles.cache.get('500000000000000001')]]), highest: { position: 1 } },
+      permissions: { has: () => false, toArray: () => [] },
+      presence: { status: 'online', activities: [] },
+      userFlags: { toArray: () => [] },
+    };
+    guild.members.cache.set(target.id, target);
+    guild.members.fetch = async () => target;
+    for (const name of ['infouser', 'avatar']) {
+      const cmd = commands.getCommand(name);
+      const ctx = makeCtx(cmd, `<@${target.id}>`, guild);
+      // eslint-disable-next-line no-await-in-loop
+      await cmd.execute(ctx);
+      assert.ok(ctx.payloads.length >= 1, `${name} did not reply`);
+      assertValidCardPayload(ctx.payloads[0]);
+    }
+  });
+
+  await run('automode status/on/off persists to SQLite', async () => {
+    const guild = makeGuild();
+    const cmd = commands.getCommand('automode');
+    for (const action of ['on', 'status', 'off']) {
+      const ctx = makeCtx(cmd, action, guild);
+      // eslint-disable-next-line no-await-in-loop
+      await cmd.execute(ctx);
+      assertValidCardPayload(ctx.payloads[0]);
+    }
+    const { isAutomodeEnabled } = require('../src/systems/settings');
+    assert.strictEqual(isAutomodeEnabled(guild.id), false);
+  });
+
+  await run('trustinvite add/list/remove works with codes', async () => {
+    const guild = makeGuild({ id: 'g-trust' });
+    const cmd = commands.getCommand('trustinvite');
+    for (const args of ['add discord.gg/abc123', 'list', 'remove abc123']) {
+      const ctx = makeCtx(cmd, args, guild);
+      // eslint-disable-next-line no-await-in-loop
+      await cmd.execute(ctx);
+      assertValidCardPayload(ctx.payloads[0]);
+    }
+  });
+
+  await run('antiraid allow/list/remove/limit/status render', async () => {
+    const guild = makeGuild({ id: 'g-antiraid' });
+    const cmd = commands.getCommand('antiraid');
+    const listCtx = makeCtx(cmd, 'list', guild);
+    await cmd.execute(listCtx);
+    assertValidCardPayload(listCtx.payloads[0]);
+    const limitCtx = makeCtx(cmd, 'limit 20', guild);
+    await cmd.execute(limitCtx);
+    assertValidCardPayload(limitCtx.payloads[0]);
+    const statusCtx = makeCtx(cmd, 'status', guild);
+    await cmd.execute(statusCtx);
+    assertValidCardPayload(statusCtx.payloads[0]);
+  });
+
+  await run('nsfw status reports disabled without key', async () => {
+    const guild = makeGuild({ id: 'g-nsfw2' });
+    const cmd = commands.getCommand('nsfw');
+    const ctx = makeCtx(cmd, 'status', guild);
+    await cmd.execute(ctx);
+    const text = JSON.stringify(assertValidCardPayload(ctx.payloads[0]));
+    assert.ok(text.includes('Disabled'));
+  });
+
+  await run('nsfw on refuses without API key', async () => {
+    const guild = makeGuild({ id: 'g-nsfw3' });
+    const cmd = commands.getCommand('nsfw');
+    const ctx = makeCtx(cmd, 'on', guild);
+    await assert.rejects(() => cmd.execute(ctx), /NSFW_API_KEY/);
+  });
+
+  await run('protect add/list/remove handles roles', async () => {
+    const guild = makeGuild({ id: 'g-protect' });
+    const cmd = commands.getCommand('protect');
+    const listCtx = makeCtx(cmd, 'list', guild);
+    await cmd.execute(listCtx);
+    assertValidCardPayload(listCtx.payloads[0]);
+    const addCtx = makeCtx(cmd, 'add role <@&500000000000000001>', guild);
+    await cmd.execute(addCtx);
+    const text = JSON.stringify(assertValidCardPayload(addCtx.payloads[0]));
+    assert.ok(text.includes('Protected'));
+    const { isProtectedResource } = require('../src/utils/db');
+    assert.strictEqual(isProtectedResource('g-protect', 'role', '500000000000000001'), true);
+    const removeCtx = makeCtx(cmd, 'remove role <@&500000000000000001>', guild);
+    await cmd.execute(removeCtx);
+    assert.strictEqual(isProtectedResource('g-protect', 'role', '500000000000000001'), false);
+  });
+
+  await run('warnings reports none and unwarn validates input', async () => {
+    const guild = makeGuild({ id: 'g-warn' });
+    const target = {
+      id: '123456789012345678',
+      user: { id: '123456789012345678', username: 'target' },
+      roles: { highest: { position: 1 } },
+    };
+    guild.members.fetch = async () => target;
+    guild.members.cache.set(target.id, target);
+    const warningsCmd = commands.getCommand('warnings');
+    const ctx = makeCtx(warningsCmd, `<@${target.id}>`, guild);
+    await warningsCmd.execute(ctx);
+    assertValidCardPayload(ctx.payloads[0]);
+    const unwarnCmd = commands.getCommand('unwarn');
+    const bad = makeCtx(unwarnCmd, `<@${target.id}>`, guild);
+    await assert.rejects(() => unwarnCmd.execute(bad), /warning ID/i);
+  });
+
+  await run('setlogs without args reports current configuration', async () => {
+    const guild = makeGuild({ id: 'g-logs' });
+    const cmd = commands.getCommand('setlogs');
+    const ctx = makeCtx(cmd, '', guild);
+    await cmd.execute(ctx);
+    const text = JSON.stringify(assertValidCardPayload(ctx.payloads[0]));
+    assert.ok(text.includes('Not configured'));
+  });
+
+  await run('delete rejects invalid count', async () => {
+    const guild = makeGuild({ id: 'g-del' });
+    const cmd = commands.getCommand('delete');
+    const ctx = makeCtx(cmd, '0', guild);
+    await assert.rejects(() => cmd.execute(ctx), /between/i);
+  });
+
+  await run('call validates target', async () => {
+    const guild = makeGuild({ id: 'g-call' });
+    const cmd = commands.getCommand('call');
+    const ctx = makeCtx(cmd, '', guild);
+    await assert.rejects(() => cmd.execute(ctx), /Mention|provide/i);
+  });
+
+  await run('kill requires Administrator', async () => {
+    const guild = makeGuild({ id: 'g-kill' });
+    const cmd = commands.getCommand('kill');
+    const ctx = makeCtx(cmd, '', guild);
+    ctx.member.permissions = { has: () => false, toArray: () => [] };
+    await assert.rejects(() => cmd.execute(ctx), /administrators/i);
+  });
+
+  closeDatabase();
+  console.log(`\n${failed === 0 ? 'All command execution checks passed' : `${failed} check(s) failed`}\n`);
+  if (failed > 0) process.exitCode = 1;
+}
+
+main().catch(error => {
+  console.error('Command test runner crashed:', error);
+  process.exitCode = 1;
+});

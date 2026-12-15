@@ -1,0 +1,545 @@
+'use strict';
+
+/**
+ * DockeDock local test runner.
+ * Runs offline checks that do not need a live Discord connection:
+ *   - utility parsing (durations, emoji mentions, invite extraction)
+ *   - embed/card validation (Components V2 limits, no emoji outside titles)
+ *   - SQLite persistence and settings
+ *   - invite validation logic with stubbed Discord client
+ *   - NSFW decision thresholds, URL safety checks and unavailable behaviour
+ *   - cleanup snapshot / protected resource logic
+ *   - command loading and help integrity
+ *
+ * Usage: npm test
+ */
+
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+
+process.env.DISCORD_TOKEN = process.env.DISCORD_TOKEN || 'test-token';
+process.env.DATABASE_PATH = path.join(__dirname, '.tmp', 'test.sqlite');
+process.env.NSFW_API_KEY = '';
+process.env.LOG_LEVEL = 'error';
+
+fs.rmSync(path.join(__dirname, '.tmp'), { recursive: true, force: true });
+fs.mkdirSync(path.join(__dirname, '.tmp'), { recursive: true });
+
+const results = [];
+let failed = 0;
+
+async function test(name, fn) {
+  try {
+    await fn();
+    results.push({ name, ok: true });
+    console.log(`  ok  ${name}`);
+  } catch (error) {
+    failed += 1;
+    results.push({ name, ok: false, error });
+    console.log(`FAIL  ${name}`);
+    console.log(`      ${error && error.stack ? error.stack.split('\n').slice(0, 4).join('\n      ') : error}`);
+  }
+}
+
+async function main() {
+  const config = require('../src/config');
+  const ui = require('../src/utils/ui');
+  const parse = require('../src/utils/parse');
+  const invites = require('../src/utils/invites');
+  const { initDatabase, closeDatabase, getDatabase } = require('../src/utils/db');
+
+  console.log('\nDockeDock test suite\n');
+
+  // ---------------------------------------------------------------- config
+  await test('config falls back to safe defaults without optional keys', async () => {
+    assert.strictEqual(config.prefix, '.');
+    assert.strictEqual(config.nsfwApiKey, '');
+    assert.ok(config.nsfwHighThreshold > config.nsfwReviewThreshold);
+    assert.ok(config.nsfwHighThreshold <= 1);
+  });
+
+  await test('env loader parses lines and never overrides existing values', async () => {
+    const { parseEnvLine, loadEnvFile } = require('../src/utils/envLoader');
+    assert.deepStrictEqual(parseEnvLine('KEY=value'), { key: 'KEY', value: 'value' });
+    assert.deepStrictEqual(parseEnvLine('export KEY="quoted value"'), { key: 'KEY', value: 'quoted value' });
+    assert.deepStrictEqual(parseEnvLine("KEY='single'"), { key: 'KEY', value: 'single' });
+    assert.deepStrictEqual(parseEnvLine('KEY=value # comment'), { key: 'KEY', value: 'value' });
+    assert.strictEqual(parseEnvLine('# comment'), null);
+    assert.strictEqual(parseEnvLine('not a pair'), null);
+
+    const tmpFile = path.join(__dirname, '.tmp', 'env.test');
+    fs.writeFileSync(tmpFile, 'DOCKEDOCK_TEST_A=first\nDOCKEDOCK_TEST_B="second value"\n');
+    process.env.DOCKEDOCK_TEST_A = 'preset';
+    delete process.env.DOCKEDOCK_TEST_B;
+    const result = loadEnvFile(tmpFile);
+    assert.strictEqual(result.loaded, true);
+    assert.strictEqual(process.env.DOCKEDOCK_TEST_A, 'preset');
+    assert.strictEqual(process.env.DOCKEDOCK_TEST_B, 'second value');
+    delete process.env.DOCKEDOCK_TEST_A;
+    delete process.env.DOCKEDOCK_TEST_B;
+    assert.strictEqual(loadEnvFile(path.join(__dirname, '.tmp', 'missing.env')).loaded, false);
+  });
+
+  // --------------------------------------------------------------- parsing
+  await test('duration parsing accepts valid values', async () => {
+    assert.strictEqual(parse.parseDuration('10m'), 600);
+    assert.strictEqual(parse.parseDuration('1h30m'), 5400);
+    assert.strictEqual(parse.parseDuration('2 days'), 172800);
+    assert.strictEqual(parse.parseDuration('90s'), 90);
+    assert.strictEqual(parse.parseDuration('nonsense'), null);
+  });
+
+  await test('timeout duration validates Discord limits', async () => {
+    assert.strictEqual(parse.parseTimeoutDuration('30s').valid, false);
+    assert.strictEqual(parse.parseTimeoutDuration('10m').valid, true);
+    assert.strictEqual(parse.parseTimeoutDuration('28d').valid, true);
+    assert.strictEqual(parse.parseTimeoutDuration('29d').valid, false);
+  });
+
+  await test('emoji mention parsing handles static and animated', async () => {
+    const staticEmoji = parse.parseEmojiMention('<:smirk:1506675403715248188>');
+    assert.deepStrictEqual(staticEmoji, { animated: false, name: 'smirk', id: '1506675403715248188' });
+    const animated = parse.parseEmojiMention('<a:party:1506675403715248188>');
+    assert.deepStrictEqual(animated, { animated: true, name: 'party', id: '1506675403715248188' });
+    assert.strictEqual(parse.parseEmojiMention('not an emoji'), null);
+  });
+
+  await test('user target parsing supports mentions, IDs and quoted reasons', async () => {
+    const mentioned = parse.extractUserTarget('<@123456789012345678> "spamming links" again', {});
+    assert.strictEqual(mentioned.id, '123456789012345678');
+    assert.strictEqual(mentioned.reason, '"spamming links" again');
+    const idOnly = parse.extractUserTarget('123456789012345678 being rude', {});
+    assert.strictEqual(idOnly.id, '123456789012345678');
+    assert.strictEqual(idOnly.reason, 'being rude');
+  });
+
+  await test('tokenizer handles quotes and escapes', async () => {
+    assert.deepStrictEqual(parse.tokenize('a "b c" d'), ['a', 'b c', 'd']);
+    assert.deepStrictEqual(parse.tokenize("'one two' three"), ['one two', 'three']);
+  });
+
+  await test('count parser enforces bounds', async () => {
+    assert.strictEqual(parse.parseCount('50', { min: 1, max: 100 }), 50);
+    assert.strictEqual(parse.parseCount('0', { min: 1, max: 100 }), null);
+    assert.strictEqual(parse.parseCount('101', { min: 1, max: 100 }), null);
+    assert.strictEqual(parse.parseCount('abc', { min: 1, max: 100 }), null);
+  });
+
+  // ------------------------------------------------------------ UI / V2
+  await test('cards use Components V2 and validate limits', async () => {
+    const built = ui.card({
+      type: 'success',
+      title: 'Docke Finished',
+      body: '> Test body',
+      blocks: ['**Bold** text', 'plain footer-ish block'],
+      rows: [ui.actionRow(ui.button({ id: 'x', label: 'Cancel' }))],
+      timestamp: true,
+    });
+    const check = ui.validateCard(built);
+    assert.ok(check.componentsOk, `components ${check.components}`);
+    assert.ok(check.textOk, `text ${check.textLength}`);
+    assert.ok(check.components <= 40);
+    assert.ok(check.textLength <= 4000);
+  });
+
+  await test('Docke emoji appears once at the start of the title', async () => {
+    const built = ui.card({ type: 'info', title: 'Docke Info', body: 'body' });
+    const json = built.toJSON();
+    const text = JSON.stringify(json);
+    const occurrences = (text.match(/<:Docke:1582400428161630248>/g) || []).length;
+    assert.strictEqual(occurrences, 1);
+    const first = json.components[0];
+    assert.ok(JSON.stringify(first).includes(`## ${ui.DOCKE_EMOJI} Docke Info`));
+  });
+
+  await test('emoji can be omitted when unavailable without substitution', async () => {
+    ui.resetDockeEmojiAvailability();
+    ui.setDockeEmojiAvailable(false);
+    const built = ui.card({ type: 'error', title: 'Docke Error', body: 'x' });
+    const text = JSON.stringify(built.toJSON());
+    assert.ok(!text.includes('<:Docke:'));
+    assert.ok(text.includes('## Docke Error'));
+    ui.resetDockeEmojiAvailability();
+    assert.ok(JSON.stringify(ui.card({ type: 'info', title: 'Docke Info', body: 'x' }).toJSON()).includes('<:Docke:'));
+  });
+
+  await test('escapeText neutralises mentions and backticks', async () => {
+    const escaped = ui.escapeText('@everyone <@123456789012345678> ```code``` `x`', 500);
+    assert.ok(!/@everyone/.test(escaped));
+    assert.ok(!/```/.test(escaped));
+    assert.ok(!/<@123456789012345678>/.test(escaped) || escaped.includes('\u200b'));
+  });
+
+  await test('bulletList truncates long lists cleanly', async () => {
+    const lines = Array.from({ length: 200 }, (_, i) => `item number ${i}`);
+    const out = ui.bulletList(lines, { maxChars: 400 });
+    assert.ok(out.length <= 420);
+    assert.ok(/\.\.\. and \d+ more/.test(out));
+  });
+
+  await test('payload flags include IsComponentsV2 and optional Ephemeral', async () => {
+    const card = ui.card({ type: 'info', body: 'x' });
+    const publicPayload = ui.payloadFromCard(card);
+    assert.ok(publicPayload.flags & 32768);
+    assert.ok(!(publicPayload.flags & 64));
+    const ephemeral = ui.payloadFromCard(card, { ephemeral: true });
+    assert.ok(ephemeral.flags & 64);
+    assert.ok(ephemeral.flags & 32768);
+  });
+
+  await test('large preview card stays within component limit', async () => {
+    const built = ui.card({
+      type: 'warning',
+      title: 'Cleanup Preview',
+      body: '> Review',
+      blocks: [
+        `**Resources**\n${ui.bulletList(Array.from({ length: 60 }, (_, i) => `#channel-${i} \`123456789012345678\``), { maxChars: 1100 })}`,
+        `**Protected**\n${ui.bulletList(Array.from({ length: 40 }, (_, i) => `role-${i} — protected`), { maxChars: 550 })}`,
+        '**Acting Administrator**\nadmin (1)',
+        '-# No changes have been made yet.',
+      ],
+      rows: [
+        ui.actionRow(ui.button({ id: 'a', label: 'Include Child Channels: Off' })),
+        ui.actionRow(ui.button({ id: 'b', label: 'Confirm Delete', style: ui.ButtonStyle.Danger }), ui.button({ id: 'c', label: 'Cancel' })),
+      ],
+    });
+    const check = ui.validateCard(built);
+    assert.ok(check.componentsOk);
+    assert.ok(check.textOk);
+  });
+
+  // ------------------------------------------------------------- invites
+  await test('invite extraction finds Discord invite domains only', async () => {
+    const found = invites.extractInviteCandidates(
+      'join https://discord.gg/abc123 and discord.com/invite/DefGhi?event=1 and discordapp.com/invite/xYz and dsc.gg/shorty.',
+    );
+    const codes = found.map(c => `${c.host}:${c.code}`);
+    assert.ok(codes.includes('discord.gg:abc123'));
+    assert.ok(codes.includes('discord:defghi'));
+    assert.ok(codes.includes('discord:xyz'));
+    assert.ok(codes.includes('dsc.gg:shorty'));
+  });
+
+  await test('invite extraction ignores GitHub and ordinary URLs', async () => {
+    const text = [
+      'https://github.com/z-7z/DockeDock',
+      'https://raw.githubusercontent.com/z-7z/DockeDock/main/README.md',
+      'https://docs.discord.com/developers',
+      'https://pastebin.com/abc123',
+      'https://example.com/discord.gg/fake',
+      'https://discord.com/channels/123/456',
+    ].join(' ');
+    assert.strictEqual(invites.extractInviteCandidates(text).length, 0);
+  });
+
+  await test('invite validation confirms real invites via stubbed client', async () => {
+    const client = {
+      fetchInvite: async code => {
+        if (code === 'validcode') return { code, guild: { id: '1', name: 'Real Server' }, channel: { name: 'general' } };
+        const err = new Error('Unknown Invite');
+        err.code = 10006;
+        throw err;
+      },
+    };
+    const valid = await invites.validateCandidate(client, { host: 'discord.gg', code: 'validcode', shortLink: false });
+    assert.strictEqual(valid.status, 'invite');
+    assert.strictEqual(valid.guildName, 'Real Server');
+    const invalid = await invites.validateCandidate(client, { host: 'discord.gg', code: 'badcode', shortLink: false });
+    assert.strictEqual(invalid.status, 'not-invite');
+  });
+
+  await test('invite validation is inconclusive on API failure and never confirms', async () => {
+    const client = {
+      fetchInvite: async () => {
+        const err = new Error('Rate limited');
+        err.status = 429;
+        throw err;
+      },
+    };
+    const result = await invites.validateCandidate(client, { host: 'discord.gg', code: 'othercode', shortLink: false });
+    assert.strictEqual(result.status, 'inconclusive');
+  });
+
+  // --------------------------------------------------------- database
+  await test('database initialises, persists settings and warnings', async () => {
+    initDatabase(config);
+    const db = getDatabase();
+    assert.ok(db.persistent, 'expected SQLite persistent store');
+    db.setSetting('g1', 'automode', true);
+    assert.strictEqual(db.getSetting('g1', 'automode', false), true);
+    db.setSetting('g1', 'automode', false);
+    assert.strictEqual(db.getSetting('g1', 'automode', true), false);
+    const w = db.addWarning('g1', 'u1', 'm1', 'first warning');
+    assert.ok(w.id > 0);
+    const list = db.getWarnings('g1', 'u1');
+    assert.strictEqual(list.length, 1);
+    assert.strictEqual(list[0].reason, 'first warning');
+    assert.ok(db.removeWarning('g1', w.id));
+    assert.strictEqual(db.getWarnings('g1', 'u1').length, 0);
+  });
+
+  await test('trusted bots, invites and protected resources round-trip', async () => {
+    const db = getDatabase();
+    assert.ok(db.addTrustedBot('g2', 'bot1', 'admin'));
+    assert.ok(!db.addTrustedBot('g2', 'bot1', 'admin'));
+    assert.ok(db.isTrustedBot('g2', 'bot1'));
+    assert.strictEqual(db.listTrustedBots('g2').length, 1);
+    assert.ok(db.removeTrustedBot('g2', 'bot1'));
+    assert.ok(!db.isTrustedBot('g2', 'bot1'));
+
+    assert.ok(db.addTrustedInvite('g2', 'code1', 'admin'));
+    assert.ok(db.isTrustedInvite('g2', 'code1'));
+    assert.ok(!db.isTrustedInvite('g2', 'other'));
+
+    assert.ok(db.addProtectedResource('g2', 'role', 'role1', 'admin'));
+    assert.ok(db.isProtectedResource('g2', 'role', 'role1'));
+    assert.strictEqual(db.listProtectedResources('g2').length, 1);
+    assert.ok(db.removeProtectedResource('g2', 'role', 'role1'));
+  });
+
+  // ------------------------------------------------------------- NSFW
+  await test('NSFW thresholds classify scores correctly', async () => {
+    process.env.NSFW_HIGH_THRESHOLD = '0.9';
+    process.env.NSFW_REVIEW_THRESHOLD = '0.5';
+    const nsfw = require('../src/systems/nsfw');
+    assert.strictEqual(nsfw.decisionFor(0.1), 'safe');
+    assert.strictEqual(nsfw.decisionFor(0.6), 'review');
+    assert.strictEqual(nsfw.decisionFor(0.95), 'explicit');
+  });
+
+  await test('NSFW API score parser accepts common response shapes', async () => {
+    const nsfw = require('../src/systems/nsfw');
+    assert.strictEqual(nsfw.parseScore({ output: { nsfw_score: 0.87 } }), 0.87);
+    assert.strictEqual(nsfw.parseScore({ nsfw_score: 0.2 }), 0.2);
+    assert.strictEqual(nsfw.parseScore({}), null);
+    assert.strictEqual(nsfw.parseScore(null), null);
+  });
+
+  await test('NSFW URL guard blocks private networks and non-http schemes', async () => {
+    const nsfw = require('../src/systems/nsfw');
+    assert.strictEqual(await nsfw.assertSafeUrl('http://127.0.0.1/a.png'), null);
+    assert.strictEqual(await nsfw.assertSafeUrl('http://localhost/a.png'), null);
+    assert.strictEqual(await nsfw.assertSafeUrl('http://192.168.1.5/a.png'), null);
+    assert.strictEqual(await nsfw.assertSafeUrl('http://10.0.0.1/a.png'), null);
+    assert.strictEqual(await nsfw.assertSafeUrl('http://[::1]/a.png'), null);
+    assert.strictEqual(await nsfw.assertSafeUrl('file:///etc/passwd'), null);
+    assert.strictEqual(await nsfw.assertSafeUrl('ftp://example.com/a.png'), null);
+  });
+
+  await test('NSFW module is disabled without API key and never deletes', async () => {
+    const nsfw = require('../src/systems/nsfw');
+    assert.strictEqual(nsfw.isConfigured(), false);
+    const result = await nsfw.classifyBuffer(Buffer.from('x'), 'a.png', 'image/png');
+    assert.strictEqual(result.ok, false);
+    assert.strictEqual(result.reason, 'not-configured');
+  });
+
+  await test('NSFW image URL detection only matches image extensions', async () => {
+    const nsfw = require('../src/systems/nsfw');
+    const urls = nsfw.extractImageUrls('look https://example.com/pic.PNG?size=1 and https://example.com/page.html');
+    assert.deepStrictEqual(urls, ['https://example.com/pic.PNG?size=1']);
+  });
+
+  await test('NSFW message moderation is a no-op when disabled for the guild', async () => {
+    const nsfw = require('../src/systems/nsfw');
+    const fakeMessage = {
+      guild: { id: 'g-nsfw', name: 'x' },
+      author: { bot: false, id: 'u1' },
+      webhookId: null,
+      attachments: new Map([['a', { contentType: 'image/png', url: 'https://cdn.discordapp.com/a.png', name: 'a.png', size: 10 }]]),
+      content: '',
+    };
+    const result = await nsfw.moderateMessage(fakeMessage);
+    assert.strictEqual(result.action, 'disabled');
+  });
+
+  // ------------------------------------------------------------- cleanup
+  await test('cleanup snapshot protects @everyone, managed roles and active channel', async () => {
+    const cleanup = require('../src/systems/cleanup');
+    const guild = {
+      id: 'guild1',
+      ownerId: 'owner1',
+      rulesChannelId: null,
+      publicUpdatesChannelId: null,
+      members: {
+        me: {
+          id: 'bot1',
+          permissions: { has: flag => true },
+          roles: {
+            highest: {
+              comparePositionTo: other => (other.id === 'top' ? 1 : 1),
+            },
+          },
+        },
+      },
+      roles: {
+        cache: new Map([
+          ['guild1', { id: 'guild1', name: '@everyone', managed: false, position: 0 }],
+          ['top', { id: 'top', name: 'Top Role', managed: false, position: 10 }],
+          ['managed', { id: 'managed', name: 'Integration', managed: true, position: 5 }],
+          ['member', { id: 'member', name: 'Member', managed: false, position: 1 }],
+        ]),
+      },
+      channels: { cache: new Map() },
+      emojis: { cache: new Map() },
+      stickers: { cache: new Map() },
+    };
+    const snapshot = cleanup.buildSnapshot(guild, 'roles', { activeChannelId: null });
+    const itemIds = snapshot.items.map(i => i.id);
+    const protectedIds = snapshot.protectedItems.map(i => i.id);
+    assert.ok(!itemIds.includes('guild1'), '@everyone must not be deletable');
+    assert.ok(protectedIds.includes('guild1'));
+    assert.ok(!itemIds.includes('managed'), 'managed roles must not be deletable');
+    assert.ok(protectedIds.includes('managed'));
+    assert.ok(itemIds.includes('member'));
+  });
+
+  await test('cleanup deletion phrase matches resource type', async () => {
+    const cleanup = require('../src/systems/cleanup');
+    assert.strictEqual(cleanup.phraseFor({ type: 'rooms' }), 'DELETE ALL ROOMS');
+    assert.strictEqual(cleanup.phraseFor({ type: 'roles' }), 'DELETE ALL ROLES');
+    assert.strictEqual(cleanup.phraseFor({ type: 'categories', includeChildren: false }), 'DELETE ALL CATEGORIES');
+    assert.strictEqual(
+      cleanup.phraseFor({ type: 'categories', includeChildren: true }),
+      'DELETE ALL CATEGORIES AND CHILDREN',
+    );
+  });
+
+  await test('cleanup completion card reports deleted/failed/skipped accurately', async () => {
+    const cleanup = require('../src/systems/cleanup');
+    const built = cleanup._internal.renderCompletionCard({
+      deleted: [{ name: 'a', id: '1' }],
+      failed: [{ name: 'b', id: '2', reason: 'Missing permissions' }],
+      skipped: [{ name: 'c', id: '3', reason: 'Protected' }, { name: 'd', id: '4', reason: 'Protected' }],
+      failureNotes: ['b — Missing permissions'],
+    });
+    const text = JSON.stringify(built.toJSON());
+    assert.ok(text.includes('**Deleted:** 1'));
+    assert.ok(text.includes('**Failed:** 1'));
+    assert.ok(text.includes('**Skipped:** 2'));
+  });
+
+  await test('cleanup deleteOne never deletes the active channel unless explicitly allowed', async () => {
+    const cleanup = require('../src/systems/cleanup');
+    let deleted = false;
+    const channel = {
+      id: 'active',
+      deletable: true,
+      delete: async () => {
+        deleted = true;
+      },
+    };
+    const guild = {
+      id: 'g',
+      rulesChannelId: null,
+      publicUpdatesChannelId: null,
+      channels: { cache: new Map([['active', channel]]) },
+    };
+    const outcome = await cleanup.deleteOne(
+      guild,
+      { id: 'active', kind: 'channel', name: '#active' },
+      { activeChannelId: 'active', explicitActiveChannel: false, actorTag: 'admin' },
+    );
+    assert.strictEqual(outcome.status, 'skipped');
+    assert.strictEqual(deleted, false);
+
+    const allowed = await cleanup.deleteOne(
+      guild,
+      { id: 'active', kind: 'channel', name: '#active' },
+      { activeChannelId: 'active', explicitActiveChannel: true, actorTag: 'admin' },
+    );
+    assert.strictEqual(allowed.status, 'deleted');
+    assert.strictEqual(deleted, true);
+  });
+
+  // ------------------------------------------------------- commands
+  await test('all commands load with metadata and help renders', async () => {
+    const commands = require('../src/systems/commands');
+    commands.loadCommands();
+    const loaded = commands.getCommands();
+    const expected = [
+      'ban', 'kick', 'warn', 'warnings', 'unwarn', 'timeout', 'delete',
+      'steal', 'automode', 'nsfw', 'role', 'unrole', 'mange-r',
+      'infouser', 'infoserver', 'avatar', 'servericon', 'membercount', 'botinfo', 'uptime', 'ping', 'prefix',
+      'antiraid', 'call', 'kill', 'setlogs', 'help', 'protect', 'trustinvite',
+    ];
+    for (const name of expected) {
+      assert.ok(loaded.has(name), `missing command ${name}`);
+      const command = loaded.get(name);
+      assert.strictEqual(typeof command.execute, 'function');
+      assert.ok(command.category);
+      assert.ok(command.description);
+    }
+    const categories = commands.getCommandsByCategory();
+    assert.ok(categories.get('Moderation').length >= 7);
+    assert.ok(categories.get('Information').length >= 8);
+    assert.ok(categories.get('Protection').length >= 3);
+  });
+
+  await test('role manager guard blocks @everyone, managed and higher roles', async () => {
+    const rolemgr = require('../src/systems/rolemgr');
+    const mkRole = (id, name, extra = {}) => ({
+      id,
+      name,
+      managed: false,
+      permissions: { has: () => false, toArray: () => [] },
+      ...extra,
+    });
+    const mkHighest = position => ({
+      position,
+      comparePositionTo: role => (role.position < position ? 1 : role.position === position ? 0 : -1),
+    });
+    const guild = {
+      id: 'g',
+      ownerId: 'owner',
+      members: {
+        me: {
+          id: 'bot',
+          roles: { highest: mkHighest(5) },
+          permissions: { has: () => true, toArray: () => [] },
+        },
+      },
+      roles: { cache: new Map() },
+    };
+    const actor = {
+      id: 'mod',
+      guild,
+      user: { username: 'mod', id: 'mod' },
+      permissions: { has: () => true, toArray: () => [] },
+      roles: { highest: mkHighest(4) },
+    };
+    const target = {
+      id: 'target',
+      guild,
+      user: { username: 'target', id: 'target' },
+      roles: { cache: new Map(), highest: mkHighest(2) },
+    };
+    assert.ok(rolemgr.roleGuardReason(guild, actor, target, mkRole('g', '@everyone', { position: 0 })));
+    assert.ok(rolemgr.roleGuardReason(guild, actor, target, mkRole('m', 'Managed', { managed: true, position: 1 })));
+    assert.ok(rolemgr.roleGuardReason(guild, actor, target, mkRole('high', 'High', { position: 4 })));
+    assert.strictEqual(rolemgr.roleGuardReason(guild, actor, target, mkRole('ok', 'Member', { position: 1 })), null);
+  });
+
+  // ------------------------------------------------------------- done
+  closeDatabase();
+
+  console.log(`\n${results.length - failed}/${results.length} unit tests passed\n`);
+  if (failed > 0) {
+    process.exitCode = 1;
+    return;
+  }
+
+  // Run the command execution checks as a second suite.
+  const { spawnSync } = require('node:child_process');
+  const child = spawnSync(process.execPath, [path.join(__dirname, 'commands.test.js')], {
+    stdio: 'inherit',
+    env: process.env,
+  });
+  if (child.status !== 0) process.exitCode = 1;
+}
+
+main().catch(error => {
+  console.error('Test runner crashed:', error);
+  process.exitCode = 1;
+});
