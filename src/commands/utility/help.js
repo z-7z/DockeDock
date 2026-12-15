@@ -4,67 +4,89 @@ const {
   getCommandsByCategory,
   getCategoryOrder,
   getCommand,
+  getCommands,
 } = require('../../systems/commands');
-const { card, bulletList, escapeText, kvLines } = require('../../utils/ui');
+const { card, escapeText, kvLines } = require('../../utils/ui');
 const { UserError } = require('../../utils/errors');
+
+const CATEGORY_BLURB = {
+  Moderation: 'keep the server clean and safe',
+  Roles: 'assign and manage roles',
+  Protection: 'automated invite, raid and image protection',
+  Information: 'look up users, servers and bot status',
+  Utility: 'handy tools for everyone',
+  'Server Management': 'logging, protection locks and cleanup',
+  Fun: 'light commands for the community',
+};
 
 module.exports = {
   name: 'help',
   category: 'Utility',
-  description: 'List available commands and categories.',
+  description: 'Show the command list by category or details for one command.',
   usage: '.help [command]',
   aliases: ['commands', 'h'],
   cooldown: 2,
   async execute(ctx) {
     const { prefix, rawArgs } = ctx;
 
+    // ---- single command detail ------------------------------------------
     if (rawArgs.trim()) {
       const target = rawArgs.trim().split(/\s+/)[0].toLowerCase().replace(/^[.!/]/, '');
       const command = getCommand(target) || getCommand(rawArgs.trim().toLowerCase());
       if (!command || command.enabled === false) {
-        throw new UserError(`Command \`${escapeText(target, 32)}\` was not found. Use \`${prefix}help\` to see all commands.`);
+        throw new UserError(
+          `Command \`${escapeText(target, 32)}\` was not found. Use \`${prefix}help\` to see all commands.`,
+        );
       }
       const lines = [
-        ['Command', `\`${prefix}${command.name}\``],
         ['Category', command.category],
         ['Description', command.description || 'No description'],
         ['Usage', `\`${command.usage || `${prefix}${command.name}`}\``],
       ];
       if (command.aliases?.length) {
-        lines.push(['Aliases', command.aliases.map(a => `\`${prefix}${a}\``).join(', ')]);
+        lines.push(['Aliases', command.aliases.map(alias => `\`${prefix}${alias}\``).join(', ')]);
       }
       if (command.permissions?.length) {
-        lines.push(['Permissions', command.permissions.map(p => `\`${p}\``).join(', ')]);
+        lines.push(['Required Permissions', command.permissions.map(perm => `\`${perm}\``).join(', ')]);
+      }
+      if (command.botPermissions?.length) {
+        lines.push(['Bot Permissions', command.botPermissions.map(perm => `\`${perm}\``).join(', ')]);
       }
       lines.push(['Cooldown', `${command.cooldown}s`]);
+
       await ctx.reply(
         card({
           type: 'info',
           title: 'Docke Help',
-          body: kvLines(lines),
+          body: `### \`${prefix}${command.name}\``,
+          blocks: [kvLines(lines), '-# Run the command with the prefix shown above.'],
           timestamp: true,
         }),
       );
       return;
     }
 
+    // ---- full command list ----------------------------------------------
     const grouped = getCommandsByCategory();
     const order = getCategoryOrder();
+    const total = getCommands().size;
     const blocks = [];
-    blocks.push(`**Prefix**\n\`${escapeText(prefix, 8)}\``);
+
+    blocks.push(`**Prefix** \`${escapeText(prefix, 8)}\`\nUse \`${prefix}help <command>\` for details about a single command.`);
 
     for (const category of order) {
       const list = (grouped.get(category) || []).filter(command => command.enabled);
       if (!list.length) continue;
-      const lines = list.map(command => `\`${prefix}${command.name}\` — ${escapeText(command.description || '', 120)}`);
-      blocks.push(`**${category}**\n${bulletList(lines, { maxChars: 900 })}`);
+      const blurb = CATEGORY_BLURB[category] ? ` — ${CATEGORY_BLURB[category]}` : '';
+      const names = list.map(command => `\`${prefix}${command.name}\``).join(' • ');
+      blocks.push(`**${category}** (${list.length})${blurb}\n${names}`);
     }
 
-    blocks.push(`-# Use \`${prefix}help <command>\` for details about one command.`);
     await ctx.reply(
       card({
         type: 'info',
         title: 'Docke Help',
+        body: `> Overview of all **${total}** commands across **${order.length}** categories.`,
         blocks,
         timestamp: true,
       }),

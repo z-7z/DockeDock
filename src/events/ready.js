@@ -1,7 +1,7 @@
 'use strict';
 
 const { createLogger } = require('../utils/logger');
-const { setClient, restoreIdlePresence } = require('../systems/presence');
+const { setClient, restoreIdlePresence, resetIdlePhase } = require('../systems/presence');
 const { refreshDockeEmojiAvailability } = require('../systems/branding');
 const { startSweeper } = require('../systems/cleanup');
 const { startSweeper: startRoleManagerSweeper } = require('../systems/rolemgr');
@@ -15,6 +15,8 @@ module.exports = {
   once: true,
   async execute(client) {
     setClient(client);
+    // Every (re)connect starts the idle rotation on "Docke Working In Your Job".
+    resetIdlePhase();
     restoreIdlePresence();
 
     log.info(`Logged in as ${client.user.tag}`, {

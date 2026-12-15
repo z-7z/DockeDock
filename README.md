@@ -4,7 +4,9 @@ DockeDock is a prefix-command Discord system bot for a Deobfuscation community: 
 
 - **Prefix commands only**: default prefix `.` (configurable with `PREFIX`).
 - **Components V2 only**: every bot response is a V2 container with text displays, buttons and select menus. No classic embeds, no content messages.
-- **Branding**: the single custom Docke emoji `<:Docke:1582400428161630248>` appears only at the start of embed titles, exactly once, and is automatically omitted if the emoji is not available. Colors: success green, error red, warning amber, info dark orange, neutral gray. Footer: `DockeDock System`.
+- **Branding**: one unified accent color for every card, the Docke yellow `#FFD427`. The single custom Docke emoji appears only at the start of card titles, exactly once, and is omitted automatically if no emoji is available. Footer: `DockeDock System • Docke v1.0`.
+- **Automatic Docke emoji**: on startup the bot looks for a `Docke` emoji. If none exists it uploads `assets/docke-emoji.png` as an **application emoji** (available in every server the bot is in). If application emojis are unavailable it uploads it into each server where it has **Manage Expressions** (including servers it joins later). No manual emoji upload is needed.
+- **Presence**: while idle the bot rotates a custom status between **`Docke Working In Your Job`** and **`Docke Run In: <server count>`**. While a command or cleanup runs it shows thinking states (`Docke Think..`, `Docke Processing..`, `Docke Working..`, `Docke Analyzing..`, `Docke Almost Done..`), always visible for at least 2.5 seconds so even fast commands feel alive. Updates respect Discord's 5-presence-updates-per-minute gateway limit.
 - **Persistence**: SQLite at `/data/dockedock.sqlite` on Railway (automatically falls back to `./data/dockedock.sqlite` locally).
 - **Reliability**: every destructive action re-checks permissions and role hierarchy, never reports fake success, and reports real results.
 
@@ -21,6 +23,13 @@ DockeDock is a prefix-command Discord system bot for a Deobfuscation community: 
 | `.unwarn @user <id>` | Remove a stored warning by ID. |
 | `.timeout @user <duration> [reason]` | Timeout a member (30s–28d; durations like `10m`, `1h30m`, `2d`). |
 | `.delete <count> [@user]` | Delete up to 100 recent messages, skipping messages older than 14 days. |
+| `.softban @user [reason]` | Ban and immediately unban to delete the member's recent messages, then notify them. |
+| `.unban <user-id> [reason]` | Remove a ban so the user can rejoin. |
+| `.slowmode [channel] <duration|off>` | Set slowmode (up to 6 hours) or turn it off. |
+| `.lock [channel]` | Lock a channel so members cannot send messages (previous permissions are saved). |
+| `.unlock [channel]` | Unlock a channel and restore its previous permissions. |
+| `.nick @user [new nickname]` | Change or reset a member nickname. |
+| `.clearwarns @user` | Remove every warning from a member. |
 | `.call @user <message>` | Send a private staff notification to a user (per-user cooldown). |
 
 ### Roles
@@ -42,11 +51,15 @@ DockeDock is a prefix-command Discord system bot for a Deobfuscation community: 
 
 ### Information
 
-`.infouser [@user]`, `.infoserver`, `.avatar [@user]`, `.servericon`, `.membercount`, `.botinfo`, `.uptime`, `.ping`, `.prefix`.
+`.infouser [@user]`, `.infoserver`, `.avatar [@user]`, `.servericon`, `.membercount`, `.botinfo`, `.uptime`, `.ping`, `.prefix`, `.roleinfo @role`, `.channelinfo [channel]`, `.banner [@user|server]`.
 
 ### Utility
 
-`.help [command]`, `.steal <emoji>` (copy a custom emoji into the server with size and slot checks).
+`.help [command]` (category overview or details for one command), `.steal` (copy a custom emoji into the server: mention it, write its name, or reply to a message containing it; up to 5 emojis at once, with size and slot checks).
+
+### Fun
+
+`.8ball <question>`, `.coinflip`, `.dice [count]`, `.compliment [@user]`.
 
 ### Server Management
 
@@ -105,10 +118,11 @@ Never commit a real `.env` or token. `.gitignore` already excludes `.env` files 
 
 1. Push this repository to GitHub and create a new Railway project from the repo (or run `railway up`).
 2. Railway detects Node.js (`package.json`, Node 22 via `.node-version`). Builder Railpack, build command `npm install`, start command `npm start` (`node index.js`). Leave Root Directory, Custom Build Command and Custom Start Command empty.
-3. Add a **Volume** mounted at `/data` so the SQLite database survives redeploys: right-click the project canvas -> **Add Volume** (or `Ctrl/Cmd+K` -> "volume") -> attach it to the DockeDock service -> mount path `/data`. The bot automatically writes `/data/dockedock.sqlite` when `/data` exists and is writable. **Without a volume every redeploy wipes settings, warnings, trusted invites/bots and protected resources.**
-4. Add `DISCORD_TOKEN` (and optionally the other variables above) under **Variables**.
-5. Do not generate a public domain or TCP proxy: the bot only makes outbound connections. Leave **Serverless / App Sleeping** off and **Healthcheck Path** empty.
-6. Deploy. The logs should show `SQLite database ready`, `Loaded ... commands`, `Logged in as ...` and `DockeDock is ready`.
+3. Optional: in the **Installation** / **Bot** settings, application emojis (`Application Emoji`) work automatically for bots — no extra toggle is needed. The bot uploads its Docke emoji itself, so you never need to add an emoji to your server by hand.
+4. Add a **Volume** mounted at `/data` so the SQLite database survives redeploys: right-click the project canvas -> **Add Volume** (or `Ctrl/Cmd+K` -> "volume") -> attach it to the DockeDock service -> mount path `/data`. The bot automatically writes `/data/dockedock.sqlite` when `/data` exists and is writable. **Without a volume every redeploy wipes settings, warnings, trusted invites/bots and protected resources.**
+5. Add `DISCORD_TOKEN` (and optionally the other variables above) under **Variables**.
+6. Do not generate a public domain or TCP proxy: the bot only makes outbound connections. Leave **Serverless / App Sleeping** off and **Healthcheck Path** empty.
+7. Deploy. The logs should show `SQLite database ready`, `Loaded ... commands`, `Logged in as ...` and `DockeDock is ready`.
 
 #### Staying online 24/7
 
@@ -143,13 +157,23 @@ Sightengine free accounts include a monthly operation quota; check the plan on t
 
 SQLite tables: `settings` (per-guild configuration), `warnings`, `trusted_bots`, `trusted_invites`, and `protected_resources`. If SQLite cannot be opened (for example a read-only filesystem without `/data`), the bot falls back to an in-memory store and logs a warning so it still runs.
 
+## Emoji and branding
+
+- `assets/docke-emoji.png` (128×128) is the Docke emoji that gets uploaded automatically.
+- The title emoji is resolved in this order: application emoji named `Docke` → server emoji named `Docke` → legacy emoji ID `1582400428161630248` → upload to each server where the bot can manage expressions. If none works, titles are sent without the emoji.
+- The bot only ever adds the emoji once, at the start of the title; nothing else in a card adds emojis.
+
 ## Tests
 
 ```bash
 npm test
 ```
 
-Runs offline checks for parsing, Components V2 limits, invite validation, SQLite persistence, NSFW thresholds and URL safety, cleanup protection and deletion logic, command loading and role hierarchy rules.
+Runs offline checks for parsing, Components V2 limits, the unified card accent color, title emoji behavior, the automatic application/guild emoji upload, presence rotation and thinking states, invite validation, SQLite persistence, NSFW thresholds and URL safety, cleanup protection and deletion logic, command loading and role hierarchy rules.
+
+## Version
+
+**Docke v1.0** — released on GitHub as the `v1.0` tag/release.
 
 ## License
 
