@@ -571,6 +571,169 @@ async function main() {
     assert.strictEqual(rolemgr.roleGuardReason(guild, actor, target, mkRole('ok', 'Member', { position: 1 })), null);
   });
 
+  // ----------------------------------------------------------- keepalive
+  await test('watchdog reconnects after an unrecoverable shard disconnect', async () => {
+    const { createWatchdog } = require('../src/systems/keepalive');
+    const created = [];
+    const delays = [];
+    const timers = {
+      setTimeout: (fn, ms) => {
+        delays.push(ms);
+        const handle = setImmediate(fn);
+        return handle;
+      },
+      clearTimeout: handle => clearImmediate(handle),
+      setInterval: () => ({ unref() {} }),
+      clearInterval: () => {},
+    };
+    const makeClient = () => {
+      const handlers = new Map();
+      const client = {
+        destroyed: false,
+        ready: false,
+        on(event, handler) {
+          handlers.set(event, handler);
+          return this;
+        },
+        emit(event, ...args) {
+          const handler = handlers.get(event);
+          if (handler) handler(...args);
+        },
+        isReady() {
+          return this.ready;
+        },
+        async destroy() {
+          this.destroyed = true;
+        },
+        async login() {
+          this.ready = true;
+          return 'token';
+        },
+      };
+      created.push(client);
+      return client;
+    };
+    const initial = makeClient();
+    const wd = createWatchdog({
+      createClient: makeClient,
+      onClient: () => {},
+      config: { token: 'x' },
+      exitProcess: () => {
+        throw new Error('should not exit');
+      },
+      timers,
+    });
+    wd.start(initial);
+    assert.strictEqual(created.length, 1);
+    initial.ready = false;
+    initial.emit('shardDisconnect', { code: 4004 }, 0);
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.strictEqual(created.length, 2, 'a new client should be created');
+    assert.strictEqual(initial.destroyed, true, 'old client should be destroyed');
+    assert.ok(delays.includes(2000), 'first reconnect should use a short backoff');
+    assert.strictEqual(created[1].ready, true, 'new client should be logged in');
+    wd.stop();
+  });
+
+  await test('watchdog returns early during the ready grace period', async () => {
+    const { createWatchdog } = require('../src/systems/keepalive');
+    let createdCount = 0;
+    const timers = {
+      setTimeout: () => ({ unref() {} }),
+      clearTimeout: () => {},
+      setInterval: () => ({ unref() {} }),
+      clearInterval: () => {},
+    };
+    const client = {
+      on: () => {},
+      isReady: () => false,
+      destroy: async () => {},
+      login: async () => 'token',
+    };
+    const wd = createWatchdog({
+      createClient: () => {
+        createdCount += 1;
+        return client;
+      },
+      config: { token: 'x' },
+      exitProcess: () => {},
+      timers,
+    });
+    wd.start(client);
+    await wd.check();
+    assert.strictEqual(createdCount, 0, 'should not reconnect while inside the grace window');
+    wd.stop();
+  });
+
+  await test('watchdog exits with code 1 after repeated reconnect failures', async () => {
+    const { createWatchdog, MAX_ATTEMPTS_BEFORE_EXIT } = require('../src/systems/keepalive');
+    const exitCodes = [];
+    let createdCount = 0;
+    const timers = {
+      setTimeout: fn => setImmediate(fn),
+      clearTimeout: handle => clearImmediate(handle),
+      setInterval: () => ({ unref() {} }),
+      clearInterval: () => {},
+    };
+    const makeClient = () => {
+      createdCount += 1;
+      return {
+        on: () => {},
+        isReady: () => false,
+        destroy: async () => {},
+        login: async () => {
+          throw new Error('network down');
+        },
+      };
+    };
+    const initial = makeClient();
+    const wd = createWatchdog({
+      createClient: makeClient,
+      config: { token: 'x' },
+      exitProcess: code => exitCodes.push(code),
+      timers,
+    });
+    wd.start(initial);
+    wd.trigger('test');
+    for (let i = 0; i < 200 && exitCodes.length === 0; i += 1) {
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.deepStrictEqual(exitCodes, [1], 'watchdog must exit(1) so the host restarts the process');
+    assert.ok(createdCount >= MAX_ATTEMPTS_BEFORE_EXIT, 'should attempt multiple reconnects');
+    wd.stop();
+  });
+
+  await test('watchdog stop() prevents further reconnects', async () => {
+    const { createWatchdog } = require('../src/systems/keepalive');
+    let createdCount = 0;
+    const timers = {
+      setTimeout: fn => setImmediate(fn),
+      clearTimeout: handle => clearImmediate(handle),
+      setInterval: () => ({ unref() {} }),
+      clearInterval: () => {},
+    };
+    const client = {
+      on: () => {},
+      isReady: () => true,
+      destroy: async () => {},
+      login: async () => 'token',
+    };
+    const wd = createWatchdog({
+      createClient: () => {
+        createdCount += 1;
+        return client;
+      },
+      config: { token: 'x' },
+      exitProcess: () => {},
+      timers,
+    });
+    wd.start(client);
+    wd.stop();
+    wd.trigger('after-stop');
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.strictEqual(createdCount, 0);
+  });
+
   // ------------------------------------------------------------- done
   closeDatabase();
 

@@ -104,10 +104,18 @@ Never commit a real `.env` or token. `.gitignore` already excludes `.env` files 
 ### 3. Railway
 
 1. Push this repository to GitHub and create a new Railway project from the repo (or run `railway up`).
-2. Railway detects Node.js (`package.json`, Node 22 via `.node-version`). Build command `npm install`; start command `npm start` (`node index.js`).
-3. Add a **Volume** mounted at `/data` so the SQLite database survives redeploys. The bot automatically writes `/data/dockedock.sqlite`.
+2. Railway detects Node.js (`package.json`, Node 22 via `.node-version`). Builder Railpack, build command `npm install`, start command `npm start` (`node index.js`). Leave Root Directory, Custom Build Command and Custom Start Command empty.
+3. Add a **Volume** mounted at `/data` so the SQLite database survives redeploys: right-click the project canvas -> **Add Volume** (or `Ctrl/Cmd+K` -> "volume") -> attach it to the DockeDock service -> mount path `/data`. The bot automatically writes `/data/dockedock.sqlite` when `/data` exists and is writable. **Without a volume every redeploy wipes settings, warnings, trusted invites/bots and protected resources.**
 4. Add `DISCORD_TOKEN` (and optionally the other variables above) under **Variables**.
-5. Deploy. The logs should show `SQLite database ready`, `Loaded ... commands`, `Logged in as ...` and `DockeDock is ready`.
+5. Do not generate a public domain or TCP proxy: the bot only makes outbound connections. Leave **Serverless / App Sleeping** off and **Healthcheck Path** empty.
+6. Deploy. The logs should show `SQLite database ready`, `Loaded ... commands`, `Logged in as ...` and `DockeDock is ready`.
+
+#### Staying online 24/7
+
+- The bot holds a Discord WebSocket gateway connection, which discord.js keeps alive with heartbeats and automatic resume. A built-in watchdog in `src/systems/keepalive.js` recreates the client if Discord sends an unrecoverable close or the connection stays dead, and exits with code 1 after repeated failures so the platform restart policy can restart the process.
+- Railway **Restart Policy**: on paid plans set it to **Always**; on Trial/Free the maximum is **On Failure** with 10 retries, which is enough as long as the process actually exits (the watchdog guarantees that).
+- Railway **plans**: the 30-day Trial has a one-time $5 credit and stops deployments when the time or credit runs out; the Free plan gives a small monthly credit and sleeps services that have no outbound traffic after a few minutes (a bot's WebSocket keeps it awake while it has credit); the **Hobby** plan ($5/month, includes $5 usage) is the reliable option for an always-on bot. When the bot stops, run `.uptime` or `.ping` to check whether it is online, and check the Railway **Deployments** tab for restart status.
+- `SIGTERM`/`SIGINT` trigger a graceful shutdown that closes the Discord client and the SQLite database cleanly.
 
 Local run:
 

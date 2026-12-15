@@ -217,8 +217,10 @@ async function restoreRaidMode(guild) {
 }
 
 /** Periodically check whether raid mode has expired for any cached guild. */
+let raidWatcherTimer = null;
 function startRaidExpiryWatcher(client) {
-  const timer = setInterval(async () => {
+  if (raidWatcherTimer) clearInterval(raidWatcherTimer);
+  raidWatcherTimer = setInterval(async () => {
     for (const guild of client.guilds.cache.values()) {
       const until = getRaidModeUntil(guild.id);
       if (until > 0 && until <= Date.now()) {
@@ -231,8 +233,8 @@ function startRaidExpiryWatcher(client) {
       }
     }
   }, 30 * 1000);
-  if (typeof timer.unref === 'function') timer.unref();
-  return timer;
+  if (typeof raidWatcherTimer.unref === 'function') raidWatcherTimer.unref();
+  return raidWatcherTimer;
 }
 
 // ------------------------------------------------------------ allowlist API

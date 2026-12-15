@@ -79,10 +79,13 @@ function sweepSessions(client) {
   }
 }
 
+let sweeperTimer = null;
+
 function startSweeper(client) {
-  const timer = setInterval(() => sweepSessions(client), 60 * 1000);
-  if (typeof timer.unref === 'function') timer.unref();
-  return timer;
+  if (sweeperTimer) clearInterval(sweeperTimer);
+  sweeperTimer = setInterval(() => sweepSessions(client), 60 * 1000);
+  if (typeof sweeperTimer.unref === 'function') sweeperTimer.unref();
+  return sweeperTimer;
 }
 
 /**
