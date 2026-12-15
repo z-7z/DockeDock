@@ -2,7 +2,7 @@
 
 const { createLogger } = require('../utils/logger');
 const { setClient, restoreIdlePresence, resetIdlePhase } = require('../systems/presence');
-const { refreshDockeEmojiAvailability } = require('../systems/branding');
+const { refreshDockeEmojiAvailability, refreshDockeIcons } = require('../systems/branding');
 const { startSweeper } = require('../systems/cleanup');
 const { startSweeper: startRoleManagerSweeper } = require('../systems/rolemgr');
 const { startRaidExpiryWatcher } = require('../systems/antiraid');
@@ -42,6 +42,14 @@ module.exports = {
       await refreshDockeEmojiAvailability(client);
     } catch (error) {
       log.debug('Docke emoji availability check failed', error);
+    }
+
+    // v1.4: upload/reuse the small 3D Fluency icon set (shield, deny, trash,
+    // stats, safe) so trap cards can use them. Best-effort only.
+    try {
+      await refreshDockeIcons(client);
+    } catch (error) {
+      log.debug('Docke 3D Fluency icon setup failed', error);
     }
 
     // Idempotent: each call replaces the previous interval and binds it to the

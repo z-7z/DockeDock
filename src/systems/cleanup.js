@@ -298,10 +298,12 @@ function phraseFor(session) {
 
 // ------------------------------------------------------------ rendering
 
-function initialCard(sessionId) {
+function initialCard(sessionId, guildId) {
   return card({
     type: 'warning',
     title: 'Docke Cleanup',
+    icon: 'trash',
+    iconGuild: guildId,
     body: '> Select the type of server resources you want to manage.',
     blocks: [
       '**Warning**\nThis tool can permanently delete server resources. Review every selection before confirming.',
@@ -332,6 +334,8 @@ function renderTypeSelect(session) {
   return card({
     type: 'warning',
     title: 'Docke Cleanup',
+    icon: 'trash',
+    iconGuild: session.guildId,
     body: `> **${type.label}** selected. Choose how you want to select resources.`,
     blocks: [
       kvBlock([
@@ -416,6 +420,8 @@ function renderSelect(session) {
   return card({
     type: 'warning',
     title: 'Docke Cleanup',
+    icon: 'trash',
+    iconGuild: session.guildId,
     body: `> Select the **${type.label}** you want to delete.`,
     blocks,
     rows: [
@@ -540,6 +546,8 @@ function renderPreview(session, actorMember) {
   return card({
     type: 'warning',
     title: 'Cleanup Preview',
+    icon: 'trash',
+    iconGuild: session.guildId,
     body:
       session.mode === 'all'
         ? '> Every matching resource in this category will be deleted.'
@@ -554,6 +562,8 @@ function renderProgressCard(session) {
   return card({
     type: 'warning',
     title: 'Docke Working',
+    icon: 'trash',
+    iconGuild: session.guildId,
     body: '> Cleanup operation in progress.',
     blocks: [`**Resource Type**\n${TYPES[session.type].label}`, '-# Deleting resources sequentially. Please wait.'],
     timestamp: true,
@@ -569,6 +579,8 @@ function renderCompletionCard(results) {
   return card({
     type: failed.length > 0 ? 'warning' : 'success',
     title: 'Docke Finished',
+    icon: failed.length > 0 ? 'deny' : 'safe',
+    iconGuild: results.guildId || null,
     body: '> Cleanup operation completed.',
     blocks: [
       `**Deleted:** ${deleted.length}\n**Failed:** ${failed.length}\n**Skipped:** ${skipped.length}`,
@@ -868,6 +880,7 @@ function buildDeletionPlan(guild, session) {
 async function deliverCompletion(interaction, session, guild, actor, results) {
   const completionCard = renderCompletionCard({
     ...results,
+    guildId: guild?.id || null,
     failureNotes: results.failed.map(f => `${escapeText(f.name, 60)} — ${f.reason}`),
   });
   const payload = payloadFromCard(completionCard);
@@ -1131,7 +1144,7 @@ async function handleButton(interaction, { action, rest }) {
     }
     session.type = null;
     session.stage = 'type';
-    await finishReply(interaction, initialCard(session.id), { acknowledged });
+    await finishReply(interaction, initialCard(session.id, session.guildId), { acknowledged });
     return;
   }
 
@@ -1447,7 +1460,7 @@ async function startCleanup(ctx) {
   sessions.set(id, session);
   activeByGuild.set(guild.id, id);
 
-  const sent = await ctx.reply(initialCard(id));
+  const sent = await ctx.reply(initialCard(id, guild.id));
   if (sent) session.messageId = sent.id;
   await logStarted(guild, session, ctx.member);
 }

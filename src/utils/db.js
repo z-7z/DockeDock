@@ -1,5 +1,8 @@
 'use strict';
 
+// How many trap-log rows are kept per guild (the newest ones).
+const TRAP_LOG_KEEP = 100;
+
 const fs = require('node:fs');
 const path = require('node:path');
 const { createLogger } = require('./logger');
@@ -40,6 +43,9 @@ function createMemoryStore() {
   const trustedInvites = new Map();
   const protectedResources = new Map();
   const tempBans = new Map();
+  const trapStats = new Map();
+  const trapLog = []; // { id, guildId, userId, username, action, detail, createdAt }
+  let trapLogSeq = 0;
   let warningSeq = 0;
 
   const pair = (guildId, value) => `${guildId}:${value}`;
@@ -163,6 +169,66 @@ function createMemoryStore() {
     listAllTempBans() {
       return [...tempBans.values()];
     },
+    getTrapStats(guildId) {
+      const row = trapStats.get(guildId) || {};
+      return {
+        guild_id: guildId,
+        bans: Number(row.bans) || 0,
+        kicks: Number(row.kicks) || 0,
+        messages: Number(row.messages) || 0,
+        failed: Number(row.failed) || 0,
+        updated_at: Number(row.updated_at) || 0,
+      };
+    },
+    bumpTrapStats(guildId, deltas = {}) {
+      const current = this.getTrapStats(guildId);
+      const next = {
+        guild_id: guildId,
+        bans: current.bans + (Number(deltas.bans) || 0),
+        kicks: current.kicks + (Number(deltas.kicks) || 0),
+        messages: current.messages + (Number(deltas.messages) || 0),
+        failed: current.failed + (Number(deltas.failed) || 0),
+        updated_at: Date.now(),
+      };
+      trapStats.set(guildId, next);
+      return next;
+    },
+    resetTrapStats(guildId) {
+      trapStats.delete(guildId);
+    },
+    addTrapLog(guildId, entry = {}) {
+      trapLogSeq += 1;
+      const row = {
+        id: trapLogSeq,
+        guild_id: guildId,
+        user_id: entry.userId ? String(entry.userId) : null,
+        username: entry.username ? String(entry.username).slice(0, 100) : null,
+        action: String(entry.action || 'unknown').slice(0, 32),
+        detail: entry.detail ? String(entry.detail).slice(0, 300) : null,
+        created_at: Number(entry.createdAt) || Date.now(),
+      };
+      trapLog.push(row);
+      // Keep the in-memory log bounded (mirrors the SQLite prune).
+      const forGuild = trapLog.filter(item => item.guild_id === guildId);
+      if (forGuild.length > TRAP_LOG_KEEP) {
+        const drop = new Set(forGuild.slice(0, forGuild.length - TRAP_LOG_KEEP).map(item => item.id));
+        for (let i = trapLog.length - 1; i >= 0; i -= 1) {
+          if (drop.has(trapLog[i].id)) trapLog.splice(i, 1);
+        }
+      }
+      return row;
+    },
+    listTrapLog(guildId, limit = 5) {
+      return trapLog
+        .filter(item => item.guild_id === guildId)
+        .sort((a, b) => b.created_at - a.created_at || b.id - a.id)
+        .slice(0, Math.max(1, Number(limit) || 5));
+    },
+    clearTrapLog(guildId) {
+      for (let i = trapLog.length - 1; i >= 0; i -= 1) {
+        if (trapLog[i].guild_id === guildId) trapLog.splice(i, 1);
+      }
+    },
     close() {},
   };
 }
@@ -236,6 +302,26 @@ class SqliteStore {
         PRIMARY KEY (guild_id, user_id)
       );
       CREATE INDEX IF NOT EXISTS idx_temp_bans_expires ON temp_bans (expires_at);
+
+      CREATE TABLE IF NOT EXISTS trap_stats (
+        guild_id TEXT PRIMARY KEY,
+        bans INTEGER NOT NULL DEFAULT 0,
+        kicks INTEGER NOT NULL DEFAULT 0,
+        messages INTEGER NOT NULL DEFAULT 0,
+        failed INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS trap_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id TEXT NOT NULL,
+        user_id TEXT,
+        username TEXT,
+        action TEXT NOT NULL,
+        detail TEXT,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_trap_log_guild ON trap_log (guild_id, created_at DESC);
     `);
   }
 
@@ -400,6 +486,91 @@ class SqliteStore {
 
   listAllTempBans() {
     return this.db.prepare('SELECT * FROM temp_bans ORDER BY expires_at ASC').all();
+  }
+
+  getTrapStats(guildId) {
+    const row = this.db.prepare('SELECT * FROM trap_stats WHERE guild_id = ?').get(guildId);
+    if (!row) return { guild_id: guildId, bans: 0, kicks: 0, messages: 0, failed: 0, updated_at: 0 };
+    return {
+      guild_id: guildId,
+      bans: Number(row.bans) || 0,
+      kicks: Number(row.kicks) || 0,
+      messages: Number(row.messages) || 0,
+      failed: Number(row.failed) || 0,
+      updated_at: Number(row.updated_at) || 0,
+    };
+  }
+
+  bumpTrapStats(guildId, deltas = {}) {
+    this.db
+      .prepare(
+        `INSERT INTO trap_stats (guild_id, bans, kicks, messages, failed, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(guild_id) DO UPDATE SET
+           bans = bans + excluded.bans,
+           kicks = kicks + excluded.kicks,
+           messages = messages + excluded.messages,
+           failed = failed + excluded.failed,
+           updated_at = excluded.updated_at`,
+      )
+      .run(
+        guildId,
+        Number(deltas.bans) || 0,
+        Number(deltas.kicks) || 0,
+        Number(deltas.messages) || 0,
+        Number(deltas.failed) || 0,
+        Date.now(),
+      );
+    return this.getTrapStats(guildId);
+  }
+
+  resetTrapStats(guildId) {
+    this.db.prepare('DELETE FROM trap_stats WHERE guild_id = ?').run(guildId);
+  }
+
+  addTrapLog(guildId, entry = {}) {
+    const createdAt = Number(entry.createdAt) || Date.now();
+    const info = this.db
+      .prepare(
+        `INSERT INTO trap_log (guild_id, user_id, username, action, detail, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        guildId,
+        entry.userId ? String(entry.userId) : null,
+        entry.username ? String(entry.username).slice(0, 100) : null,
+        String(entry.action || 'unknown').slice(0, 32),
+        entry.detail ? String(entry.detail).slice(0, 300) : null,
+        createdAt,
+      );
+    // Prune old rows so the log stays small.
+    this.db
+      .prepare(
+        `DELETE FROM trap_log
+         WHERE guild_id = ? AND id NOT IN (
+           SELECT id FROM trap_log WHERE guild_id = ? ORDER BY created_at DESC, id DESC LIMIT ?
+         )`,
+      )
+      .run(guildId, guildId, TRAP_LOG_KEEP);
+    return {
+      id: Number(info.lastInsertRowid),
+      guild_id: guildId,
+      user_id: entry.userId ? String(entry.userId) : null,
+      username: entry.username ? String(entry.username).slice(0, 100) : null,
+      action: String(entry.action || 'unknown').slice(0, 32),
+      detail: entry.detail ? String(entry.detail).slice(0, 300) : null,
+      created_at: createdAt,
+    };
+  }
+
+  listTrapLog(guildId, limit = 5) {
+    return this.db
+      .prepare('SELECT * FROM trap_log WHERE guild_id = ? ORDER BY created_at DESC, id DESC LIMIT ?')
+      .all(guildId, Math.max(1, Number(limit) || 5));
+  }
+
+  clearTrapLog(guildId) {
+    this.db.prepare('DELETE FROM trap_log WHERE guild_id = ?').run(guildId);
   }
 
   close() {
@@ -569,6 +740,48 @@ function listAllTempBans() {
   return safeDb(db => db.listAllTempBans(), []);
 }
 
+function getTrapStats(guildId) {
+  return safeDb(
+    db => db.getTrapStats(guildId),
+    { guild_id: guildId, bans: 0, kicks: 0, messages: 0, failed: 0, updated_at: 0 },
+  );
+}
+
+function bumpTrapStats(guildId, deltas = {}) {
+  return safeDb(
+    db => db.bumpTrapStats(guildId, deltas),
+    { guild_id: guildId, bans: 0, kicks: 0, messages: 0, failed: 0, updated_at: 0 },
+  );
+}
+
+function resetTrapStats(guildId) {
+  return safeDb(
+    db => {
+      db.resetTrapStats(guildId);
+      return true;
+    },
+    false,
+  );
+}
+
+function addTrapLog(guildId, entry = {}) {
+  return safeDb(db => db.addTrapLog(guildId, entry), null);
+}
+
+function listTrapLog(guildId, limit = 5) {
+  return safeDb(db => db.listTrapLog(guildId, limit), []);
+}
+
+function clearTrapLog(guildId) {
+  return safeDb(
+    db => {
+      db.clearTrapLog(guildId);
+      return true;
+    },
+    false,
+  );
+}
+
 module.exports = {
   initDatabase,
   getDatabase,
@@ -599,4 +812,10 @@ module.exports = {
   removeTempBan,
   listTempBans,
   listAllTempBans,
+  getTrapStats,
+  bumpTrapStats,
+  resetTrapStats,
+  addTrapLog,
+  listTrapLog,
+  clearTrapLog,
 };

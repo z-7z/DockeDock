@@ -1,7 +1,8 @@
 'use strict';
 
 const { createLogger } = require('../utils/logger');
-const { ensureGuildDockeEmoji } = require('../systems/branding');
+const { ensureGuildDockeEmoji, ensureGuildIcons } = require('../systems/branding');
+const { setIcon } = require('../utils/icons');
 const { refreshIdlePresence } = require('../systems/presence');
 
 const log = createLogger('GuildCreate');
@@ -25,6 +26,17 @@ module.exports = {
       }
     } catch (error) {
       log.debug('Docke emoji could not be added to the new server', { guildId: guild.id, error: error?.message || String(error) });
+    }
+
+    // When application emojis are not available, add the 3D Fluency icon set
+    // to the new server too (skips anything already present).
+    try {
+      const icons = await ensureGuildIcons(guild);
+      for (const [key, emoji] of icons) {
+        if (emoji?.id) setIcon(key, emoji.id, guild.id);
+      }
+    } catch (error) {
+      log.debug('Docke 3D icons could not be added to the new server', { guildId: guild.id, error: error?.message || String(error) });
     }
   },
 };

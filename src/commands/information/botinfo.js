@@ -32,6 +32,8 @@ module.exports = {
       card({
         type: 'info',
         title: 'Docke Bot Info',
+        icon: 'stats',
+        iconGuild: ctx.guild?.id,
         body: kvLines(lines),
         blocks: ['> Moderation, roles, protection, information, utility and controlled server cleanup.'],
         timestamp: true,

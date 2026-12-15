@@ -127,6 +127,8 @@ module.exports = {
       card({
         type: deletedCount > 0 ? 'success' : 'warning',
         title: 'Docke Finished',
+        icon: deletedCount > 0 ? 'trash' : undefined,
+        iconGuild: guild.id,
         blocks: [kvLines(lines)],
         timestamp: true,
       }),
