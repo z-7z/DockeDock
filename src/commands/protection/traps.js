@@ -187,7 +187,7 @@ module.exports = {
 async function logConfig(ctx, setting, value, note) {
   await logEvent(ctx.guild, {
     type: 'info',
-    title: 'Configuration Changed',
+    title: 'Changed Configuration',
     blocks: [
       kvBlock([
         ['Setting', setting],

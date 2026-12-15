@@ -55,7 +55,7 @@ module.exports = {
       if (!added) throw new UserError('That invite code is already trusted in this server.');
       await logEvent(guild, {
         type: 'info',
-        title: 'Configuration Changed',
+        title: 'Changed Configuration',
         blocks: [
           kvBlock([
             ['Setting', 'Trusted invite added'],
@@ -67,7 +67,7 @@ module.exports = {
       await ctx.reply(
         card({
           type: 'success',
-          title: 'Docke Invite Trusted',
+          title: 'Docke Trusted Invite',
           icon: 'safe',
           iconGuild: guild?.id,
           blocks: [kvLines([['Trusted Invite', `\`${code}\``], ['Result', 'Automode will not remove this invite.']])],
@@ -86,7 +86,7 @@ module.exports = {
       if (!removed) throw new UserError('That invite code is not in the trusted list.');
       await logEvent(guild, {
         type: 'info',
-        title: 'Configuration Changed',
+        title: 'Changed Configuration',
         blocks: [
           kvBlock([
             ['Setting', 'Trusted invite removed'],
@@ -98,7 +98,7 @@ module.exports = {
       await ctx.reply(
         card({
           type: 'success',
-          title: 'Docke Invite Untrusted',
+          title: 'Docke Untrusted Invite',
           icon: 'trash',
           iconGuild: guild?.id,
           blocks: [kvLines([['Trusted Invite', `\`${code}\``], ['Result', 'Removed from the trusted list.']])],

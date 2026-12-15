@@ -86,7 +86,7 @@ module.exports = {
 
     await logEvent(guild, {
       type: 'config',
-      title: 'Channel Unlocked',
+      title: 'Unlocked Channel',
       blocks: [
         kvBlock([
           ['Channel', `<#${target.id}>`],
@@ -98,7 +98,7 @@ module.exports = {
     await ctx.reply(
       card({
         type: 'success',
-        title: 'Docke Channel Unlocked',
+        title: 'Docke Unlocked Channel',
         icon: 'lock',
         body: `> <#${target.id}> is now unlocked. Members can send messages again.`,
         blocks: [kvLines([['Channel', `<#${target.id}>`], ['Unlocked By', `<@${member.id}>`]])],

@@ -83,7 +83,7 @@ module.exports = {
 
     await logEvent(guild, {
       type: 'warning',
-      title: 'Member Timed Out',
+      title: 'Timed Out Member',
       blocks: [
         kvBlock([
           ['Target', userLine(target.user)],
@@ -98,7 +98,7 @@ module.exports = {
     await ctx.reply(
       card({
         type: 'success',
-        title: 'Docke Member Timed Out',
+        title: 'Docke Timed Out Member',
         icon: 'mute',
         iconGuild: guild.id,
         blocks: [

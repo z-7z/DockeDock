@@ -119,7 +119,7 @@ async function handleBotJoin(member) {
 
   await logEvent(guild, {
     type: 'warning',
-    title: 'Unauthorized Bot',
+    title: 'Detected Unauthorized Bot',
     blocks: [
       kvBlock([
         ['Bot', `${escapeText(bot.username, 64)} (${bot.id})`],
@@ -172,7 +172,7 @@ async function activateRaidMode(guild, count, limit) {
 
   await logEvent(guild, {
     type: 'warning',
-    title: 'Raid Mode Activated',
+    title: 'Activated Raid Mode',
     blocks: [
       kvBlock([
         ['Joins In Last Minute', `${count}`],
@@ -210,7 +210,7 @@ async function restoreRaidMode(guild) {
 
   await logEvent(guild, {
     type: 'success',
-    title: 'Raid Mode Ended',
+    title: 'Ended Raid Mode',
     blocks: [kvBlock([['Verification Level', restored ? 'Restored to previous setting' : 'No change needed']])],
     dedupeKey: `raidmode-end:${guild.id}:${Math.floor(Date.now() / 60000)}`,
   });

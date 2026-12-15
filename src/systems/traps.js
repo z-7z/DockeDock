@@ -663,7 +663,7 @@ async function handleSpamTrapMessage(message) {
 
   await logEvent(guild, {
     type: 'warning',
-    title: 'Spam Trap Triggered',
+    title: 'Triggered Spam Trap',
     blocks: [
       kvBlock([
         ['Member', userLine(member.user)],
@@ -749,7 +749,7 @@ async function handleFlaggedSpammer(message) {
   });
   await logEvent(guild, {
     type: 'warning',
-    title: 'Spam Trap Follow-up',
+    title: 'Triggered Spam Trap Again',
     blocks: [
       kvBlock([
         ['Member', userLine(member.user)],
@@ -854,7 +854,7 @@ async function handleMrbestMessage(message) {
 
   await logEvent(guild, {
     type: 'warning',
-    title: 'Mrbest Trap Triggered',
+    title: 'Triggered Mrbest Trap',
     blocks: [
       kvBlock([
         ['Member', userLine(member.user)],
@@ -1019,7 +1019,7 @@ async function handleHackersMessage(message, client) {
 
   await logEvent(guild, {
     type: 'warning',
-    title: 'Hackers Trap Triggered',
+    title: 'Triggered Hackers Trap',
     blocks: [
       kvBlock([
         ['Member', userLine(member.user)],
@@ -1111,7 +1111,7 @@ async function processExpiredTempBans(client) {
       // eslint-disable-next-line no-await-in-loop
       await logEvent(guild, {
         type: 'success',
-        title: 'Temporary Ban Expired',
+        title: 'Lifted Temporary Ban',
         body: `> <@${userId}> was unbanned automatically.`,
         blocks: [
           kvBlock([
@@ -1401,7 +1401,7 @@ async function runPanelAction(interaction, action) {
     // Logging is best-effort and must never block the panel update.
     void logEvent(guild, {
       type: 'info',
-      title: 'Configuration Changed',
+      title: 'Changed Configuration',
       blocks: [
         kvBlock([
           ['Setting', 'Spam trap'],
@@ -1426,7 +1426,7 @@ async function runPanelAction(interaction, action) {
     const label = action === 'mrbest' ? 'Mrbest trap' : 'Hackers trap';
     void logEvent(guild, {
       type: 'info',
-      title: 'Configuration Changed',
+      title: 'Changed Configuration',
       blocks: [
         kvBlock([
           ['Setting', label],

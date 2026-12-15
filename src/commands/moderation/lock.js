@@ -71,7 +71,7 @@ module.exports = {
 
     await logEvent(guild, {
       type: 'config',
-      title: 'Channel Locked',
+      title: 'Locked Channel',
       blocks: [
         kvBlock([
           ['Channel', `<#${target.id}>`],
@@ -83,7 +83,7 @@ module.exports = {
     await ctx.reply(
       card({
         type: 'success',
-        title: 'Docke Channel Locked',
+        title: 'Docke Locked Channel',
         icon: 'lock',
         iconGuild: guild.id,
         body: `> <#${target.id}> is now locked. Members can no longer send messages there.`,

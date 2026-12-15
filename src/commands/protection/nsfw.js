@@ -68,7 +68,7 @@ module.exports = {
       setNsfwModeration(guild.id, enabled);
       await logEvent(guild, {
         type: 'info',
-        title: 'Configuration Changed',
+        title: 'Changed Configuration',
         blocks: [
           kvBlock([
             ['Setting', 'Image moderation'],
@@ -93,7 +93,7 @@ module.exports = {
       setNsfwReviewChannelId(guild.id, channel.id);
       await logEvent(guild, {
         type: 'info',
-        title: 'Configuration Changed',
+        title: 'Changed Configuration',
         blocks: [
           kvBlock([
             ['Setting', 'Image review channel'],

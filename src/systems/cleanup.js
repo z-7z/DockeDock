@@ -545,7 +545,7 @@ function renderPreview(session, actorMember) {
 
   return card({
     type: 'warning',
-    title: 'Cleanup Preview',
+    title: 'Prepared Cleanup',
     icon: 'trash',
     iconGuild: session.guildId,
     body:
@@ -578,7 +578,7 @@ function renderCompletionCard(results) {
   }
   return card({
     type: failed.length > 0 ? 'warning' : 'success',
-    title: 'Docke Cleanup Complete',
+    title: 'Docke Completed Cleanup',
     icon: failed.length > 0 ? 'deny' : 'safe',
     iconGuild: results.guildId || null,
     body: '> Cleanup operation completed.',
@@ -594,7 +594,7 @@ function renderCompletionCard(results) {
 function renderCancelledCard() {
   return card({
     type: 'neutral',
-    title: 'DockeDock',
+    title: 'Docke Cancelled Cleanup',
     body: '> Cleanup cancelled. No resources were deleted.',
     timestamp: true,
   });
@@ -603,7 +603,7 @@ function renderCancelledCard() {
 function renderExpiredCard() {
   return card({
     type: 'neutral',
-    title: 'DockeDock',
+    title: 'Docke Ended Cleanup',
     body: '> This cleanup panel has expired. Run `.kill` again to start a new session.',
     timestamp: true,
   });
@@ -622,7 +622,7 @@ function logBlockFor(session, actor) {
 async function logStarted(guild, session, actor) {
   await logEvent(guild, {
     type: 'warning',
-    title: 'Cleanup Started',
+    title: 'Started Cleanup',
     blocks: [
       kvBlock([
         ['Administrator', userLine(actor?.user || actor)],
@@ -637,7 +637,7 @@ async function logPreview(guild, session, actor) {
   const count = session.mode === 'specific' ? selectedItems(session).length : (session.snapshot?.items || []).length;
   await logEvent(guild, {
     type: 'warning',
-    title: 'Cleanup Preview',
+    title: 'Prepared Cleanup',
     blocks: [
       logBlockFor(session, actor),
       kvBlock([
@@ -661,7 +661,7 @@ async function logPreview(guild, session, actor) {
 async function logConfirmation(guild, session, actor, viaModal) {
   await logEvent(guild, {
     type: 'warning',
-    title: 'Cleanup Confirmed',
+    title: 'Confirmed Cleanup',
     blocks: [
       logBlockFor(session, actor),
       kvBlock([
@@ -689,7 +689,7 @@ async function logResults(guild, session, actor, results) {
     guild,
     card({
       type: results.failed.length ? 'warning' : 'success',
-      title: 'Cleanup Results',
+      title: 'Finished Cleanup',
       blocks: [
         logBlockFor(session, actor),
         kvBlock([
@@ -736,7 +736,7 @@ async function logResults(guild, session, actor, results) {
       guild,
       card({
         type: 'neutral',
-        title: 'Cleanup Operation Report',
+        title: 'Reported Cleanup Details',
         body: chunk.join('\n'),
         timestamp: true,
       }),
@@ -1112,7 +1112,7 @@ async function handleButton(interaction, { action, rest }) {
     await finishReply(interaction, renderCancelledCard(), { acknowledged });
     await logEvent(session.guild, {
       type: 'neutral',
-      title: 'Cleanup Cancelled',
+      title: 'Cancelled Cleanup',
       blocks: [
         kvBlock([
           ['Administrator', userLine(interaction.user)],

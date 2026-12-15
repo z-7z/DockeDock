@@ -78,7 +78,7 @@ async function onBanAdd(ban) {
     const audit = await findAuditEntry(guild, AuditLogEvent.MemberBanAdd, user.id);
     await logEvent(guild, {
       type: 'error',
-      title: 'Member Banned',
+      title: 'Banned Member',
       blocks: [
         kvBlock([
           ['Target', `${escapeText(user.username || 'Unknown', 64)} (${user.id})`],
@@ -105,7 +105,7 @@ async function onMemberRemove(member) {
 
     await logEvent(guild, {
       type: 'warning',
-      title: 'Member Kicked',
+      title: 'Kicked Member',
       blocks: [
         kvBlock([
           ['Target', `${escapeText(member.user.username || 'Unknown', 64)} (${member.id})`],
@@ -145,7 +145,7 @@ async function onMemberUpdate(oldMember, newMember) {
         }
         await logEvent(guild, {
           type: 'neutral',
-          title: 'Role Changes',
+          title: 'Updated Roles',
           blocks: [
             kvBlock([
               ['Member', `${escapeText(newMember.user.username || 'Unknown', 64)} (${newMember.id})`],
@@ -172,7 +172,7 @@ async function onMemberUpdate(oldMember, newMember) {
         const nowTimedOut = newTimeout > Date.now();
         await logEvent(guild, {
           type: 'warning',
-          title: nowTimedOut ? 'Member Timed Out' : 'Timeout Removed',
+          title: nowTimedOut ? 'Timed Out Member' : 'Removed Timeout',
           blocks: [
             kvBlock([
               ['Member', `${escapeText(newMember.user.username || 'Unknown', 64)} (${newMember.id})`],
@@ -203,7 +203,7 @@ async function onEmojiCreate(emoji) {
     const viaIntegration = audit && audit.executorId === guild.client.user?.id;
     await logEvent(guild, {
       type: 'info',
-      title: 'Emoji Added',
+      title: 'Added Emoji',
       blocks: [
         kvBlock([
           ['Emoji', `:${escapeText(emoji.name, 64)}: \`${emoji.id}\``],
@@ -226,7 +226,7 @@ async function onEmojiDelete(emoji) {
     const audit = await findAuditEntry(guild, AuditLogEvent.EmojiDelete, emoji.id);
     await logEvent(guild, {
       type: 'warning',
-      title: 'Emoji Removed',
+      title: 'Removed Emoji',
       blocks: [
         kvBlock([
           ['Emoji', `:${escapeText(emoji.name, 64)}: \`${emoji.id}\``],
@@ -247,7 +247,7 @@ async function onStickerCreate(sticker) {
     const audit = await findAuditEntry(guild, AuditLogEvent.StickerCreate, sticker.id);
     await logEvent(guild, {
       type: 'info',
-      title: 'Sticker Added',
+      title: 'Added Sticker',
       blocks: [
         kvBlock([
           ['Sticker', `${escapeText(sticker.name, 64)} \`${sticker.id}\``],
@@ -269,7 +269,7 @@ async function onStickerDelete(sticker) {
     const audit = await findAuditEntry(guild, AuditLogEvent.StickerDelete, sticker.id);
     await logEvent(guild, {
       type: 'warning',
-      title: 'Sticker Removed',
+      title: 'Removed Sticker',
       blocks: [
         kvBlock([
           ['Sticker', `${escapeText(sticker.name, 64)} \`${sticker.id}\``],
@@ -293,7 +293,7 @@ async function onChannelDelete(channel) {
     const audit = await findAuditEntry(guild, AuditLogEvent.ChannelDelete, channel.id);
     await logEvent(guild, {
       type: 'warning',
-      title: 'Channel Deleted',
+      title: 'Deleted Channel',
       blocks: [
         kvBlock([
           ['Channel', `#${escapeText(channel.name, 80)} \`${channel.id}\``],
@@ -317,7 +317,7 @@ async function onChannelCreate(channel) {
     const audit = await findAuditEntry(guild, AuditLogEvent.ChannelCreate, channel.id);
     await logEvent(guild, {
       type: 'info',
-      title: 'Channel Created',
+      title: 'Created Channel',
       blocks: [
         kvBlock([
           ['Channel', `#${escapeText(channel.name, 80)} \`${channel.id}\``],
@@ -340,7 +340,7 @@ async function onRoleCreate(role) {
     const audit = await findAuditEntry(guild, AuditLogEvent.RoleCreate, role.id);
     await logEvent(guild, {
       type: 'info',
-      title: 'Role Created',
+      title: 'Created Role',
       blocks: [
         kvBlock([
           ['Role', `${escapeText(role.name, 80)} \`${role.id}\``],
@@ -363,7 +363,7 @@ async function onRoleDelete(role) {
     const audit = await findAuditEntry(guild, AuditLogEvent.RoleDelete, role.id);
     await logEvent(guild, {
       type: 'warning',
-      title: 'Role Deleted',
+      title: 'Deleted Role',
       blocks: [
         kvBlock([
           ['Role', `${escapeText(role.name, 80)} \`${role.id}\``],
@@ -387,7 +387,7 @@ async function onMessageBulkDelete(messages, channel) {
     const audit = await findAuditEntry(guild, AuditLogEvent.MessageBulkDelete, channel.id);
     await logEvent(guild, {
       type: 'warning',
-      title: 'Messages Bulk Deleted',
+      title: 'Bulk Deleted Messages',
       blocks: [
         kvBlock([
           ['Channel', `<#${channel.id}>`],

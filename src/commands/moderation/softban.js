@@ -78,7 +78,7 @@ module.exports = {
 
     await logEvent(guild, {
       type: 'warning',
-      title: 'Member Softbanned',
+      title: 'Softbanned Member',
       blocks: [
         kvBlock([
           ['Target', userLine(target.user)],
@@ -92,7 +92,7 @@ module.exports = {
     await ctx.reply(
       card({
         type: 'success',
-        title: 'Docke Member Softbanned',
+        title: 'Docke Softbanned Member',
         icon: 'shield',
         iconGuild: guild.id,
         blocks: [

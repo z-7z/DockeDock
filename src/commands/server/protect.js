@@ -100,7 +100,7 @@ module.exports = {
 
     await logEvent(guild, {
       type: 'info',
-      title: 'Configuration Changed',
+      title: 'Changed Configuration',
       blocks: [
         kvBlock([
           ['Setting', `Protected resource ${action === 'add' ? 'added' : 'removed'}`],
@@ -115,7 +115,7 @@ module.exports = {
     await ctx.reply(
       card({
         type: 'success',
-        title: 'Docke Protection Updated',
+        title: 'Docke Updated Protection',
         icon: 'shield',
         iconGuild: ctx.guild?.id,
         blocks: [

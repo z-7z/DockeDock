@@ -50,7 +50,7 @@ module.exports = {
 
     await logEvent(guild, {
       type: 'info',
-      title: 'Nickname Changed',
+      title: 'Changed Nickname',
       blocks: [
         kvBlock([
           ['Target', userLine(target.user)],
@@ -64,7 +64,7 @@ module.exports = {
     await ctx.reply(
       card({
         type: 'success',
-        title: 'Docke Nickname Changed',
+        title: 'Docke Changed Nickname',
         icon: 'user',
         blocks: [
           kvLines([

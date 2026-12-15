@@ -532,23 +532,23 @@ async function main() {
     assert.ok(categories.get('Fun').length >= 4);
   });
 
-  await test('v1.7: card accents use soft status colours with brand yellow as the base', async () => {
-    const expected = {
-      success: 0x3ba55d,
-      error: 0xed4245,
-      warning: 0xfaa61a,
-      info: 0xffd427,
-      neutral: 0xffd427,
-    };
-    for (const [type, color] of Object.entries(expected)) {
+  await test('v1.8: every card uses one fixed Docke yellow accent regardless of type', async () => {
+    const types = ['success', 'error', 'warning', 'info', 'neutral'];
+    const colors = new Set();
+    for (const type of types) {
       const json = ui.card({ type, title: 'T', body: 'B' }).toJSON();
-      assert.strictEqual(json.accent_color, color, `${type} card must use its status colour`);
+      assert.strictEqual(json.accent_color, 0xffd427, `${type} card must use the fixed Docke yellow`);
+      colors.add(json.accent_color);
     }
+    assert.strictEqual(colors.size, 1, 'all card types must share one colour');
     assert.strictEqual(ui.DOCKEDOCK_YELLOW, 0xffd427, 'brand yellow stays the base identity');
+    for (const type of types) {
+      assert.strictEqual(ui.STATUS_COLORS[type], 0xffd427, `${type} status colour must be the fixed yellow`);
+    }
     const colorless = ui.card({ type: 'info', title: 'T', body: 'B', accentColor: false }).toJSON();
     assert.strictEqual(colorless.accent_color, undefined, 'accentColor:false must produce a colorless container');
     const override = ui.card({ type: 'error', title: 'T', body: 'B', accentColor: 0x123456 }).toJSON();
-    assert.strictEqual(override.accent_color, 0x123456, 'an explicit accentColor still overrides the type colour');
+    assert.strictEqual(override.accent_color, 0x123456, 'an explicit accentColor still overrides the fixed colour');
   });
 
   await test('v1.7: every card type gets a default 3D icon inside the description (icon:null disables it)', async () => {
@@ -575,7 +575,7 @@ async function main() {
     const json = ui.card({ type: 'info', title: 'Docke Help', body: 'Body', timestamp: true }).toJSON();
     const text = JSON.stringify(json);
     assert.ok(text.includes('DockeDock System'), 'footer brand missing');
-    assert.ok(text.includes('Docke v1.7'), 'version label missing from footer');
+    assert.ok(text.includes('Docke v1.8'), 'version label missing from footer');
     const titleNode = json.components[0];
     const title = titleNode.content || titleNode.components?.[0]?.content || '';
     assert.ok(title.startsWith('## '), 'title must be a heading');
@@ -624,7 +624,7 @@ async function main() {
     assert.strictEqual(json.components[1].spacing, 2, 'the header divider must use Large spacing');
     const check = ui.validateCard(json);
     assert.ok(check.componentsOk && check.textOk);
-    assert.ok(JSON.stringify(json).includes('Docke v1.7'));
+    assert.ok(JSON.stringify(json).includes('Docke v1.8'));
   });
 
   await test('v1.2 subtitle option renders a small header line under the title', async () => {
@@ -2802,7 +2802,7 @@ async function main() {
     commands.getCommands().delete('_usageprobe2');
   });
 
-  await test('v1.7: complete commands use specific result titles instead of a generic Docke Finished', async () => {
+  await test('v1.8: result titles are verb-first (Docke Warned Member) and never use a generic Docke Finished', async () => {
     const fs = require('node:fs');
     const srcDir = path.join(__dirname, '..', 'src', 'commands');
     const files = [];
@@ -2822,13 +2822,13 @@ async function main() {
     assert.deepStrictEqual(generic, [], `these commands still use the generic title: ${generic.join(', ')}`);
     // Spot-check the new titles.
     const checks = {
-      'ban.js': 'Docke Member Banned',
-      'kick.js': 'Docke Member Kicked',
-      'timeout.js': 'Docke Member Timed Out',
-      'warn.js': 'Docke Member Warned',
-      'lock.js': 'Docke Channel Locked',
-      'setlogs.js': 'Docke Logs Updated',
-      'clearwarns.js': 'Docke Warnings Cleared',
+      'ban.js': 'Docke Banned Member',
+      'kick.js': 'Docke Kicked Member',
+      'timeout.js': 'Docke Timed Out Member',
+      'warn.js': 'Docke Warned Member',
+      'lock.js': 'Docke Locked Channel',
+      'setlogs.js': 'Docke Updated Logs',
+      'clearwarns.js': 'Docke Cleared Warnings',
       'shift.js': null,
     };
     for (const [file, title] of Object.entries(checks)) {
@@ -2891,7 +2891,7 @@ async function main() {
     assert.ok(helpText.includes('`.delwarns`') || helpText.includes('delwarns'), 'aliases must be listed for commands that have them');
     const botinfoText = await runCommand('botinfo');
     assert.ok(botinfoText.includes('Version'), 'botinfo must show the version');
-    assert.ok(botinfoText.includes('Docke v1.7'), 'botinfo must show the current version label');
+    assert.ok(botinfoText.includes('Docke v1.8'), 'botinfo must show the current version label');
     assert.ok(botinfoText.includes('Memory'), 'botinfo must show memory usage');
     assert.ok(botinfoText.includes('Icons'), 'botinfo must show the icon count');
     assert.ok(botinfoText.includes('Database'), 'botinfo must show the database state');
@@ -2904,6 +2904,50 @@ async function main() {
     const built = say.buildOwnerMessageCard({ title: 'T', description: 'D', ownerName: 'O', guildId: 'g1', timestamp: Date.now() }).toJSON();
     const text = JSON.stringify(built);
     assert.ok(/Published <t:\d+:R>/.test(text), 'the owner message must show "Published <t:...:R>"');
+  });
+
+  await test('v1.8: no card title uses the old noun-first Docke Member / Channel pattern', async () => {
+    const fs = require('node:fs');
+    const root = path.join(__dirname, '..', 'src');
+    const files = [];
+    const walk = dir => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (entry.name.endsWith('.js')) files.push(full);
+      }
+    };
+    walk(root);
+    const bad = [];
+    const verbFirst = new Set([
+      'Docke Warned Member', 'Docke Banned Member', 'Docke Kicked Member', 'Docke Timed Out Member',
+      'Docke Locked Channel', 'Docke Sent Message', 'Docke Updated Logs', 'Docke Cleared Warnings',
+    ]);
+    for (const file of files) {
+      const source = fs.readFileSync(file, 'utf8');
+      const re = /title:\s*'([^']+)'/g;
+      let m;
+      const oldNounFirst = /^Docke (Member (Banned|Kicked|Softbanned|Timed Out|Unbanned|Warned|Count)|Channel (Locked|Unlocked)|Warning Removed|Warnings Cleared|Messages Deleted|Nickname Changed|Slowmode Updated|Call Sent|Message Sent|Logs Updated|Invite (Un)?trusted|Role (Added|Removed)|Protection Updated|Format (Reset|Updated)|Emoji Stolen|Cleanup Complete)/;
+      while ((m = re.exec(source))) {
+        const title = m[1];
+        if (oldNounFirst.test(title)) bad.push(`${path.basename(file)}: ${title}`);
+        if (title.includes('Docke Finished')) bad.push(`${path.basename(file)}: ${title}`);
+      }
+    }
+    assert.deepStrictEqual(bad, [], `noun-first titles still present: ${bad.join(' | ')}`);
+    // The eight key result titles are verb-first.
+    const all = files.map(file => fs.readFileSync(file, 'utf8')).join('\n');
+    for (const title of verbFirst) {
+      assert.ok(all.includes(`'${title}'`), `verb-first title ${title} must exist`);
+    }
+    // Mod log event titles are verb-first too.
+    const modlog = require('../src/systems/modlog');
+    assert.strictEqual(modlog.eventTitle('ban'), 'Banned Member');
+    assert.strictEqual(modlog.eventTitle('kick'), 'Kicked Member');
+    assert.strictEqual(modlog.eventTitle('warn'), 'Warned Member');
+    assert.strictEqual(modlog.eventTitle('timeout'), 'Timed Out Member');
+    assert.strictEqual(modlog.eventTitle('unwarn'), 'Removed Warning');
+    assert.strictEqual(modlog.eventTitle('message-delete'), 'Deleted Messages');
   });
 
   // ------------------------------------------------------------- done

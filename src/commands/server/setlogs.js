@@ -59,7 +59,7 @@ module.exports = {
     // Confirm through the new log channel itself plus the command reply.
     await logEvent(guild, {
       type: 'info',
-      title: 'Configuration Changed',
+      title: 'Changed Configuration',
       blocks: [
         kvBlock([
           ['Setting', 'Moderation log channel'],
@@ -72,7 +72,7 @@ module.exports = {
     await ctx.reply(
       card({
         type: 'success',
-        title: 'Docke Logs Updated',
+        title: 'Docke Updated Logs',
         icon: 'gear',
         body: '> The moderation log channel was updated.',
         blocks: [kvLines([['Log Channel', `<#${channel.id}>`], ['Changed By', `<@${member.id}>`]])],
