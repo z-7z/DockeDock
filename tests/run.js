@@ -20,7 +20,8 @@ const path = require('node:path');
 
 process.env.DISCORD_TOKEN = process.env.DISCORD_TOKEN || 'test-token';
 process.env.DATABASE_PATH = path.join(__dirname, '.tmp', 'test.sqlite');
-process.env.NSFW_API_KEY = '';
+process.env.SIGHTENGINE_API_USER = '';
+process.env.SIGHTENGINE_API_SECRET = '';
 process.env.LOG_LEVEL = 'error';
 
 fs.rmSync(path.join(__dirname, '.tmp'), { recursive: true, force: true });
@@ -54,7 +55,10 @@ async function main() {
   // ---------------------------------------------------------------- config
   await test('config falls back to safe defaults without optional keys', async () => {
     assert.strictEqual(config.prefix, '.');
-    assert.strictEqual(config.nsfwApiKey, '');
+    assert.strictEqual(config.sightengineUser, '');
+    assert.strictEqual(config.sightengineSecret, '');
+    assert.strictEqual(config.sightengineModel, 'nudity-2.1');
+    assert.strictEqual(config.nsfwApiUrl, 'https://api.sightengine.com/1.0/check.json');
     assert.ok(config.nsfwHighThreshold > config.nsfwReviewThreshold);
     assert.ok(config.nsfwHighThreshold <= 1);
   });
@@ -308,12 +312,57 @@ async function main() {
     assert.strictEqual(nsfw.decisionFor(0.95), 'explicit');
   });
 
-  await test('NSFW API score parser accepts common response shapes', async () => {
+  await test('Sightengine parser reads nudity-2.1 classes and picks the explicit score', async () => {
     const nsfw = require('../src/systems/nsfw');
-    assert.strictEqual(nsfw.parseScore({ output: { nsfw_score: 0.87 } }), 0.87);
-    assert.strictEqual(nsfw.parseScore({ nsfw_score: 0.2 }), 0.2);
+    const explicit = {
+      status: 'success',
+      nudity: {
+        sexual_activity: 0.02,
+        sexual_display: 0.91,
+        erotica: 0.95,
+        very_suggestive: 0.96,
+        suggestive: 0.97,
+        mildly_suggestive: 0.98,
+        none: 0.01,
+      },
+    };
+    const parsed = nsfw.parseSightengine(explicit);
+    assert.strictEqual(parsed.score, 0.95); // highest explicit class, not suggestive ones
+    assert.strictEqual(parsed.topClass, 'erotica');
+    assert.strictEqual(parsed.classes.sexual_activity.value, 0.02);
+    assert.strictEqual(nsfw.parseScore(explicit), 0.95);
+
+    const suggestiveOnly = {
+      status: 'success',
+      nudity: { sexual_activity: 0.01, sexual_display: 0.01, erotica: 0.02, very_suggestive: 0.9, none: 0.1 },
+    };
+    // Swimwear / cleavage style scores are suggestive only and must not count as explicit.
+    assert.strictEqual(nsfw.parseScore(suggestiveOnly), 0.02);
+
+    const safe = {
+      status: 'success',
+      nudity: { sexual_activity: 0.01, sexual_display: 0.01, erotica: 0.01, none: 0.99 },
+    };
+    assert.strictEqual(nsfw.parseScore(safe), 0.01);
+
+    assert.strictEqual(nsfw.parseScore({ status: 'failure', error: { type: 'credentials_error' } }), null);
+    assert.strictEqual(nsfw.parseScore({ status: 'success' }), null);
+    assert.strictEqual(nsfw.parseScore({ nudity: { erotica: 'not-a-number' } }), null);
     assert.strictEqual(nsfw.parseScore({}), null);
     assert.strictEqual(nsfw.parseScore(null), null);
+  });
+
+  await test('Sightengine breakdown formatting lists intensity classes', async () => {
+    const nsfw = require('../src/systems/nsfw');
+    const parsed = nsfw.parseSightengine({
+      status: 'success',
+      nudity: { sexual_activity: 0.1, sexual_display: 0.2, erotica: 0.3 },
+    });
+    const text = nsfw.formatSightengineClasses(parsed.classes);
+    assert.ok(text.includes('Sexual activity 0.100'));
+    assert.ok(text.includes('Sexual display 0.200'));
+    assert.ok(text.includes('Erotica 0.300'));
+    assert.strictEqual(nsfw.formatSightengineClasses(null), '');
   });
 
   await test('NSFW URL guard blocks private networks and non-http schemes', async () => {
@@ -327,9 +376,10 @@ async function main() {
     assert.strictEqual(await nsfw.assertSafeUrl('ftp://example.com/a.png'), null);
   });
 
-  await test('NSFW module is disabled without API key and never deletes', async () => {
+  await test('NSFW module is disabled without Sightengine credentials and never calls the API', async () => {
     const nsfw = require('../src/systems/nsfw');
     assert.strictEqual(nsfw.isConfigured(), false);
+    assert.strictEqual(nsfw.isAvailable(), false);
     const result = await nsfw.classifyBuffer(Buffer.from('x'), 'a.png', 'image/png');
     assert.strictEqual(result.ok, false);
     assert.strictEqual(result.reason, 'not-configured');

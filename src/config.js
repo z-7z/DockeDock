@@ -3,7 +3,8 @@
 /**
  * DockeDock configuration.
  * Only DISCORD_TOKEN is mandatory for the bot to run.
- * NSFW_API_KEY is optional and disables image moderation when absent.
+ * Sightengine credentials (SIGHTENGINE_API_USER / SIGHTENGINE_API_SECRET) are
+ * optional and disable image moderation when absent.
  */
 
 function envString(name, fallback = '') {
@@ -35,8 +36,10 @@ const config = {
   token: envString('DISCORD_TOKEN'),
   prefix: envString('PREFIX', '.'),
   ownerId: envString('OWNER_ID'),
-  nsfwApiKey: envString('NSFW_API_KEY'),
-  nsfwApiUrl: envString('NSFW_API_URL', 'https://api.deepai.org/api/nsfw-detector'),
+  sightengineUser: envString('SIGHTENGINE_API_USER'),
+  sightengineSecret: envString('SIGHTENGINE_API_SECRET'),
+  sightengineModel: envString('SIGHTENGINE_MODEL', 'nudity-2.1'),
+  nsfwApiUrl: envString('NSFW_API_URL', 'https://api.sightengine.com/1.0/check.json'),
   nsfwHighThreshold: envFloat('NSFW_HIGH_THRESHOLD', 0.85),
   nsfwReviewThreshold: envFloat('NSFW_REVIEW_THRESHOLD', 0.5),
   databasePath: envString('DATABASE_PATH'),

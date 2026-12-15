@@ -25,14 +25,16 @@ function statusCard(guild) {
     blocks: [
       kvLines([
         ['Image Moderation', enabled ? 'Enabled' : 'Disabled'],
-        ['API Key', nsfw.isConfigured() ? 'Configured' : 'Not configured'],
+        ['Provider', 'Sightengine'],
+        ['Model', config.sightengineModel],
+        ['Credentials', nsfw.isConfigured() ? 'Configured' : 'Not configured'],
         ['Service Status', nsfw.isConfigured() ? (nsfw.isAvailable() ? 'Available' : 'Temporarily unavailable') : 'Disabled'],
         ['Auto-delete Threshold', `${config.nsfwHighThreshold}`],
         ['Review Threshold', `${config.nsfwReviewThreshold}`],
         ['Review Channel', reviewChannel ? `<#${reviewChannel}>` : 'Not configured'],
         ['Log Channel', logChannel ? `<#${logChannel}>` : 'Not configured'],
       ]),
-      '-# High-confidence explicit images are removed. Uncertain images are sent to the review channel and never deleted automatically. Without an API key nothing is deleted.',
+      '-# High-confidence explicit images are removed. Uncertain images are sent to the review channel and never deleted automatically. Without Sightengine credentials nothing is deleted.',
     ],
     timestamp: true,
   });
@@ -58,7 +60,7 @@ module.exports = {
       const enabled = action === 'on';
       if (enabled && !nsfw.isConfigured()) {
         throw new UserError(
-          'Image moderation cannot be enabled because **NSFW_API_KEY** is not configured on the bot host. Add the key in the environment and restart the bot.',
+          'Image moderation cannot be enabled because **SIGHTENGINE_API_USER** and **SIGHTENGINE_API_SECRET** are not configured on the bot host. Add both values from the Sightengine dashboard and restart the bot.',
         );
       }
       setNsfwModeration(guild.id, enabled);

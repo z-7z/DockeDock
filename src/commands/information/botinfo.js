@@ -26,7 +26,7 @@ module.exports = {
       ['Uptime', uptime],
       ['Discord Library', `discord.js v${djsVersion}`],
       ['Runtime', `Node.js ${process.version}`],
-      ['Image Moderation', nsfw.isConfigured() ? 'API key configured' : 'Disabled (no API key)'],
+      ['Image Moderation', nsfw.isConfigured() ? 'Sightengine configured' : 'Disabled (no Sightengine credentials)'],
     ];
     await ctx.reply(
       card({

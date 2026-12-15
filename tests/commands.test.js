@@ -11,7 +11,8 @@ const path = require('node:path');
 
 process.env.DISCORD_TOKEN = process.env.DISCORD_TOKEN || 'test-token';
 process.env.DATABASE_PATH = path.join(__dirname, '.tmp', 'commands-test.sqlite');
-process.env.NSFW_API_KEY = '';
+process.env.SIGHTENGINE_API_USER = '';
+process.env.SIGHTENGINE_API_SECRET = '';
 process.env.LOG_LEVEL = 'error';
 
 const fs = require('node:fs');
@@ -263,7 +264,7 @@ async function main() {
     const guild = makeGuild({ id: 'g-nsfw3' });
     const cmd = commands.getCommand('nsfw');
     const ctx = makeCtx(cmd, 'on', guild);
-    await assert.rejects(() => cmd.execute(ctx), /NSFW_API_KEY/);
+    await assert.rejects(() => cmd.execute(ctx), /SIGHTENGINE_API_USER/);
   });
 
   await run('protect add/list/remove handles roles', async () => {

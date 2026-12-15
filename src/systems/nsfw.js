@@ -3,9 +3,9 @@
 /**
  * Intelligent NSFW image moderation.
  *
- * - Uses a real classification API (DeepAI-compatible NSFW detector) configured
- *   through NSFW_API_KEY. Without a key the feature does nothing (images are
- *   never deleted blindly).
+ * - Uses Sightengine (model nudity-2.1) configured through SIGHTENGINE_API_USER
+ *   and SIGHTENGINE_API_SECRET. Without credentials the feature does nothing
+ *   (images are never deleted blindly).
  * - High confidence explicit -> delete message and log.
  * - Uncertain -> private moderator review channel, no automatic deletion.
  * - Safe / low confidence -> allow.
@@ -183,37 +183,103 @@ async function downloadImage(rawUrl) {
 }
 
 // ------------------------------------------------------------- API client
+//
+// Sightengine "nudity-2.1" model (https://sightengine.com/docs/).
+//   POST https://api.sightengine.com/1.0/check.json
+//   multipart: media=<image file>, models=nudity-2.1, api_user, api_secret
+//   response: { status: 'success', nudity: { sexual_activity, sexual_display,
+//               erotica, very_suggestive, suggestive, mildly_suggestive, none } }
+// The decisive score is the highest explicit intensity class
+// (sexual_activity / sexual_display / erotica). Suggestive classes such as
+// swimwear or cleavage alone never trigger deletion.
+
+const EXPLICIT_CLASSES = ['sexual_activity', 'sexual_display', 'erotica'];
+const CLASS_LABELS = {
+  sexual_activity: 'Sexual activity',
+  sexual_display: 'Sexual display',
+  erotica: 'Erotica',
+  very_suggestive: 'Very suggestive',
+  suggestive: 'Suggestive',
+  mildly_suggestive: 'Mildly suggestive',
+};
 
 let apiCooldownUntil = 0;
 let apiFailures = 0;
 
 function isConfigured() {
-  return Boolean(config.nsfwApiKey);
+  return Boolean(config.sightengineUser && config.sightengineSecret);
 }
 
 function isAvailable() {
   return isConfigured() && apiFailures < 5 && Date.now() >= apiCooldownUntil;
 }
 
-function parseScore(json) {
-  if (!json || typeof json !== 'object') return null;
-  const candidates = [
-    json?.output?.nsfw_score,
-    json?.nsfw_score,
-    json?.score,
-    json?.output?.score,
-    json?.moderation?.nsfw_score,
-  ];
-  for (const value of candidates) {
-    const num = Number(value);
-    if (Number.isFinite(num) && num >= 0 && num <= 1.0001) return Math.min(1, Math.max(0, num));
-  }
-  return null;
+function numericScore(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num < 0 || num > 1.0001) return null;
+  return Math.min(1, Math.max(0, num));
 }
 
 /**
- * Classify an image buffer through the moderation API.
- * Returns { ok: true, score } or { ok: false, reason }.
+ * Parse a Sightengine response into a moderation score and details.
+ * Returns { score, topClass, classes } or null when the response is unusable.
+ * `score` is the highest explicit class; `classes` holds every intensity class.
+ */
+function parseSightengine(json) {
+  if (!json || typeof json !== 'object') return null;
+  const nudity = json.nudity;
+  if (!nudity || typeof nudity !== 'object') return null;
+  const classes = {};
+  for (const [key, label] of Object.entries(CLASS_LABELS)) {
+    const value = numericScore(nudity[key]);
+    if (value !== null) classes[key] = { value, label };
+  }
+  if (!Object.keys(classes).length) return null;
+  let score = 0;
+  let topClass = null;
+  for (const key of EXPLICIT_CLASSES) {
+    const entry = classes[key];
+    if (entry && entry.value > score) {
+      score = entry.value;
+      topClass = key;
+    }
+  }
+  return { score, topClass, classes };
+}
+
+/** Extract the numeric moderation score from a Sightengine response. */
+function parseScore(json) {
+  const parsed = parseSightengine(json);
+  return parsed ? parsed.score : null;
+}
+
+/** Short human-readable breakdown of the Sightengine intensity classes. */
+function formatSightengineClasses(classes) {
+  if (!classes) return '';
+  return Object.values(classes)
+    .map(entry => `${entry.label} ${entry.value.toFixed(3)}`)
+    .join(', ');
+}
+
+/** Parse a Sightengine error body into a reason code. */
+function sightengineErrorReason(status, json) {
+  const apiError = json && json.error;
+  const type = apiError && apiError.type ? String(apiError.type) : '';
+  if (type === 'usage_limit' || status === 429) return 'rate-limited';
+  if (type === 'credentials_error' || type === 'plan_error' || status === 401 || status === 403) {
+    return 'auth';
+  }
+  if (type === 'media_error' || type === 'argument_error' || type === 'request_error') {
+    return `api-${type}`;
+  }
+  if (status === 400 || status === 413) return `api-${status}`;
+  if (status >= 500) return 'unavailable';
+  return `api-${status}`;
+}
+
+/**
+ * Classify an image buffer through Sightengine.
+ * Returns { ok: true, score, topClass, classes, details } or { ok: false, reason }.
  */
 async function classifyBuffer(buffer, filename = 'image.png', contentType = 'image/png') {
   if (!isConfigured()) return { ok: false, reason: 'not-configured' };
@@ -223,35 +289,51 @@ async function classifyBuffer(buffer, filename = 'image.png', contentType = 'ima
   const timer = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
   try {
     const form = new FormData();
-    form.append('image', new Blob([buffer], { type: contentType }), filename);
+    form.append('media', new Blob([buffer], { type: contentType }), filename);
+    form.append('models', config.sightengineModel);
+    form.append('api_user', config.sightengineUser);
+    form.append('api_secret', config.sightengineSecret);
     const response = await fetch(config.nsfwApiUrl, {
       method: 'POST',
-      headers: { 'api-key': config.nsfwApiKey },
       body: form,
       signal: controller.signal,
     });
-    if (response.status === 429) {
-      apiCooldownUntil = Date.now() + 30000;
-      return { ok: false, reason: 'rate-limited' };
-    }
-    if (!response.ok) {
-      apiFailures += 1;
-      log.warn('Moderation API returned an error status', { status: response.status });
-      return { ok: false, reason: `api-${response.status}` };
-    }
     const json = await response.json().catch(() => null);
-    const score = parseScore(json);
-    if (score === null) {
+    if (!response.ok || (json && json.status === 'failure')) {
+      const reason = sightengineErrorReason(response.status, json);
+      if (reason === 'rate-limited') {
+        apiCooldownUntil = Date.now() + 30000;
+      } else if (reason !== 'unavailable') {
+        apiFailures += 1;
+      }
+      const errorType = json && json.error && json.error.type ? json.error.type : null;
+      const errorMessage = json && json.error && json.error.message ? json.error.message : null;
+      log.warn('Image moderation API returned an error', {
+        status: response.status,
+        reason,
+        errorType,
+        errorMessage,
+      });
+      return { ok: false, reason };
+    }
+    const parsed = parseSightengine(json);
+    if (!parsed) {
       apiFailures += 1;
-      log.warn('Moderation API response did not contain a recognisable score');
+      log.warn('Image moderation API response did not contain recognisable nudity scores');
       return { ok: false, reason: 'bad-response' };
     }
     apiFailures = 0;
-    return { ok: true, score };
+    return {
+      ok: true,
+      score: parsed.score,
+      topClass: parsed.topClass,
+      classes: parsed.classes,
+      details: formatSightengineClasses(parsed.classes),
+    };
   } catch (error) {
     if (error?.name === 'AbortError') return { ok: false, reason: 'timeout' };
     apiFailures += 1;
-    log.warn('Moderation API request failed', error);
+    log.warn('Image moderation API request failed', error);
     return { ok: false, reason: 'network' };
   } finally {
     clearTimeout(timer);
@@ -343,7 +425,7 @@ async function moderateMessage(message) {
   if (!attachments.length && !imageUrls.length) return { action: 'no-images' };
 
   if (!isConfigured()) {
-    await logModerationUnavailable(guild, 'NSFW_API_KEY is not configured');
+    await logModerationUnavailable(guild, 'Sightengine credentials are not configured');
     return { action: 'not-configured' };
   }
   if (!isAvailable()) {
@@ -367,6 +449,8 @@ async function moderateMessage(message) {
 
   let worstScore = -1;
   let worstTarget = null;
+  let worstDetails = '';
+  let worstClass = null;
   let checked = 0;
 
   for (const target of targets) {
@@ -407,6 +491,8 @@ async function moderateMessage(message) {
     if (result.score > worstScore) {
       worstScore = result.score;
       worstTarget = target;
+      worstDetails = result.details || '';
+      worstClass = result.topClass || null;
     }
   }
 
@@ -420,13 +506,13 @@ async function moderateMessage(message) {
 
   if (decision === 'explicit') {
     const deleted = await deleteExplicitMessage(message);
-    await logExplicit(guild, message, worstTarget, worstScore, deleted);
+    await logExplicit(guild, message, worstTarget, worstScore, deleted, { details: worstDetails, topClass: worstClass });
     await notifyAuthor(message, worstScore);
     return { action: 'deleted', score: worstScore, deleted };
   }
 
   // Uncertain: send to moderator review channel; never auto-delete.
-  await sendToReview(guild, message, worstTarget, worstScore);
+  await sendToReview(guild, message, worstTarget, worstScore, { details: worstDetails, topClass: worstClass });
   return { action: 'review', score: worstScore };
 }
 
@@ -440,9 +526,10 @@ async function deleteExplicitMessage(message) {
   }
 }
 
-async function logExplicit(guild, message, target, score, deleted) {
+async function logExplicit(guild, message, target, score, deleted, meta = {}) {
   const logChannelId = getLogChannelId(guild.id);
   const evidenceUrl = target?.url || null;
+  const topLabel = meta.topClass ? CLASS_LABELS[meta.topClass] || meta.topClass : null;
   await logEvent(guild, {
     type: 'success',
     title: 'Image Moderation Action',
@@ -450,6 +537,8 @@ async function logExplicit(guild, message, target, score, deleted) {
       kvBlock([
         ['Decision', '**High-confidence explicit content**'],
         ['Score', score.toFixed(3)],
+        ['Detected Class', topLabel || undefined],
+        ['Breakdown', meta.details || undefined],
         ['Message Author', userLine(message.author)],
         ['Channel', `<#${message.channelId}>`],
         ['Message Link', `[Jump to message](https://discord.com/channels/${guild.id}/${message.channelId}/${message.id})`],
@@ -475,12 +564,12 @@ async function notifyAuthor(message, score) {
   }
 }
 
-async function sendToReview(guild, message, target, score) {
+async function sendToReview(guild, message, target, score, meta = {}) {
   const reviewChannelId = getNsfwReviewChannelId(guild.id);
   const reviewChannel = reviewChannelId ? await resolveChannel(guild, reviewChannelId) : null;
 
   if (!reviewChannel || !reviewChannel.isTextBased()) {
-    await logExplicitFallback(guild, message, target, score);
+    await logExplicitFallback(guild, message, target, score, meta);
     return;
   }
 
@@ -498,6 +587,8 @@ async function sendToReview(guild, message, target, score) {
     blocks: [
       kvBlock([
         ['Score', `${score.toFixed(3)} (review threshold ${config.nsfwReviewThreshold}, auto-delete ${config.nsfwHighThreshold})`],
+        ['Detected Class', meta.topClass ? CLASS_LABELS[meta.topClass] || meta.topClass : undefined],
+        ['Breakdown', meta.details || undefined],
         ['Author', userLine(message.author)],
         ['Source Channel', `<#${message.channelId}>`],
         ['Message', `[Jump to message](https://discord.com/channels/${guild.id}/${message.channelId}/${message.id})`],
@@ -520,11 +611,11 @@ async function sendToReview(guild, message, target, score) {
     pendingReviews.set(reviewId, { ...pendingReviews.get(reviewId), reviewChannelId: reviewChannel.id, reviewMessageId: sent.id });
   } catch (error) {
     log.warn('Could not post to review channel; logging instead', error);
-    await logExplicitFallback(guild, message, target, score);
+    await logExplicitFallback(guild, message, target, score, meta);
   }
 }
 
-async function logExplicitFallback(guild, message, target, score) {
+async function logExplicitFallback(guild, message, target, score, meta = {}) {
   await logEvent(guild, {
     type: 'warning',
     title: 'Image Review Needed',
@@ -532,6 +623,8 @@ async function logExplicitFallback(guild, message, target, score) {
       kvBlock([
         ['Decision', '**Uncertain classification; message left untouched**'],
         ['Score', score.toFixed(3)],
+        ['Detected Class', meta.topClass ? CLASS_LABELS[meta.topClass] || meta.topClass : undefined],
+        ['Breakdown', meta.details || undefined],
         ['Author', userLine(message.author)],
         ['Channel', `<#${message.channelId}>`],
         ['Message', `[Jump to message](https://discord.com/channels/${guild.id}/${message.channelId}/${message.id})`],
@@ -639,12 +732,15 @@ module.exports = {
   assertSafeUrl,
   downloadImage,
   classifyBuffer,
+  parseSightengine,
   parseScore,
+  formatSightengineClasses,
   decisionFor,
   moderateMessage,
   handleReviewInteraction,
   extractImageUrls,
   isImageAttachment,
+  EXPLICIT_CLASSES,
   MAX_DOWNLOAD_BYTES,
   IMAGE_EXTENSIONS,
 };
