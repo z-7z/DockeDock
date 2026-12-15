@@ -98,8 +98,8 @@ module.exports = {
     await ctx.reply(
       card({
         type: 'success',
-        title: 'Docke Finished',
-        icon: 'clock',
+        title: 'Docke Member Timed Out',
+        icon: 'mute',
         iconGuild: guild.id,
         blocks: [
           kvLines([

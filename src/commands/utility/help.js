@@ -80,7 +80,15 @@ module.exports = {
       const list = (grouped.get(category) || []).filter(command => command.enabled);
       if (!list.length) continue;
       const blurb = CATEGORY_BLURB[category] ? ` — ${CATEGORY_BLURB[category]}` : '';
-      const names = list.map(command => `\`${prefix}${command.name}\``).join(' • ');
+      // v1.7: aliases are listed next to each command when they exist.
+      const names = list
+        .map(command => {
+          const aliasList = Array.isArray(command.aliases) && command.aliases.length
+            ? ` (${command.aliases.map(alias => `\`${prefix}${alias}\``).join(', ')})`
+            : '';
+          return `\`${prefix}${command.name}\`${aliasList}`;
+        })
+        .join(' • ');
       blocks.push(`**${category}** (${list.length})${blurb}\n${names}`);
     }
 
@@ -91,7 +99,10 @@ module.exports = {
         icon: 'info',
         iconGuild: ctx.guild?.id,
         body: `> Overview of all **${total}** commands across **${order.length}** categories.`,
-        blocks,
+        blocks: [
+          ...blocks,
+          `-# Aliases are shown in parentheses • Use \`${prefix}help <command>\` for usage and permissions.`,
+        ],
         timestamp: true,
       }),
     );

@@ -64,7 +64,8 @@ module.exports = {
     await ctx.reply(
       card({
         type: 'success',
-        title: 'Docke Finished',
+        title: 'Docke Nickname Changed',
+        icon: 'user',
         blocks: [
           kvLines([
             ['Member', `${escapeText(target.user.username, 64)} (${target.id})`],

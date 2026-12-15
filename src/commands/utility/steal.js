@@ -231,7 +231,7 @@ async function handleFormatCommand(ctx, formatArg) {
     await ctx.reply(
       card({
         type: 'success',
-        title: 'Docke Finished',
+        title: 'Docke Format Reset',
         icon: 'safe',
         iconGuild: ctx.guild?.id,
         body: '> The steal naming format was reset to the default.',
@@ -262,7 +262,7 @@ async function handleFormatCommand(ctx, formatArg) {
   await ctx.reply(
     card({
       type: 'success',
-      title: 'Docke Finished',
+      title: 'Docke Format Updated',
       icon: 'gear',
       iconGuild: ctx.guild?.id,
       body: '> The steal naming format was updated.',
@@ -468,7 +468,7 @@ module.exports = {
     await ctx.reply(
       card({
         type: added.length ? 'success' : failed.length ? 'warning' : 'neutral',
-        title: added.length ? 'Docke Finished' : 'Docke Info',
+        title: added.length ? 'Docke Emoji Stolen' : 'Docke Info',
         icon: added.length ? 'safe' : 'info',
         iconGuild: ctx.guild?.id,
         body: added.length

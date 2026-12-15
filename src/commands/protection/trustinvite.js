@@ -67,7 +67,7 @@ module.exports = {
       await ctx.reply(
         card({
           type: 'success',
-          title: 'Docke Finished',
+          title: 'Docke Invite Trusted',
           icon: 'safe',
           iconGuild: guild?.id,
           blocks: [kvLines([['Trusted Invite', `\`${code}\``], ['Result', 'Automode will not remove this invite.']])],
@@ -98,7 +98,7 @@ module.exports = {
       await ctx.reply(
         card({
           type: 'success',
-          title: 'Docke Finished',
+          title: 'Docke Invite Untrusted',
           icon: 'trash',
           iconGuild: guild?.id,
           blocks: [kvLines([['Trusted Invite', `\`${code}\``], ['Result', 'Removed from the trusted list.']])],

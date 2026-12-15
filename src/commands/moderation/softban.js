@@ -92,7 +92,7 @@ module.exports = {
     await ctx.reply(
       card({
         type: 'success',
-        title: 'Docke Finished',
+        title: 'Docke Member Softbanned',
         icon: 'shield',
         iconGuild: guild.id,
         blocks: [

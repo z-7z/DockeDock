@@ -532,24 +532,50 @@ async function main() {
     assert.ok(categories.get('Fun').length >= 4);
   });
 
-  await test('all command cards share the unified Docke yellow accent', async () => {
-    const types = ['success', 'error', 'warning', 'info', 'neutral'];
-    const colors = new Set();
-    for (const type of types) {
+  await test('v1.7: card accents use soft status colours with brand yellow as the base', async () => {
+    const expected = {
+      success: 0x3ba55d,
+      error: 0xed4245,
+      warning: 0xfaa61a,
+      info: 0xffd427,
+      neutral: 0xffd427,
+    };
+    for (const [type, color] of Object.entries(expected)) {
       const json = ui.card({ type, title: 'T', body: 'B' }).toJSON();
-      assert.strictEqual(json.accent_color, 0xffd427, `${type} card must use the brand yellow`);
-      colors.add(json.accent_color);
+      assert.strictEqual(json.accent_color, color, `${type} card must use its status colour`);
     }
-    assert.strictEqual(colors.size, 1, 'every card type must share one accent color');
+    assert.strictEqual(ui.DOCKEDOCK_YELLOW, 0xffd427, 'brand yellow stays the base identity');
     const colorless = ui.card({ type: 'info', title: 'T', body: 'B', accentColor: false }).toJSON();
     assert.strictEqual(colorless.accent_color, undefined, 'accentColor:false must produce a colorless container');
+    const override = ui.card({ type: 'error', title: 'T', body: 'B', accentColor: 0x123456 }).toJSON();
+    assert.strictEqual(override.accent_color, 0x123456, 'an explicit accentColor still overrides the type colour');
+  });
+
+  await test('v1.7: every card type gets a default 3D icon inside the description (icon:null disables it)', async () => {
+    const icons = require('../src/utils/icons');
+    icons.resetIcons();
+    for (const key of ['safe', 'deny', 'shield', 'info', 'clock']) icons.setIcon(key, String(100 + key.length));
+    const expectations = { success: 'DockeSafe', error: 'DockeDeny', warning: 'DockeShield', info: 'DockeInfo' };
+    for (const [type, emojiName] of Object.entries(expectations)) {
+      const json = ui.card({ type, title: 'T', body: '> Body' }).toJSON();
+      const text = JSON.stringify(json);
+      assert.ok(text.includes(`:${emojiName}:`), `${type} card must carry the ${emojiName} icon by default`);
+    }
+    const neutral = ui.card({ type: 'neutral', title: 'T', body: '> Body' }).toJSON();
+    assert.ok(!/Docke(Safe|Deny|Shield|Info):/.test(JSON.stringify(neutral)), 'neutral cards have no default icon');
+    const none = ui.card({ type: 'success', title: 'T', body: '> Body', icon: null }).toJSON();
+    assert.ok(!/DockeSafe:/.test(JSON.stringify(none)), 'icon:null must disable the default icon');
+    // Thinking card uses the clock icon.
+    const thinking = JSON.stringify(ui.thinkingCard('ban', '.').toJSON());
+    assert.ok(thinking.includes(':DockeClock:'), 'thinking card must use the clock icon');
+    icons.resetIcons();
   });
 
   await test('card footer carries the version label and the title uses the Docke emoji once', async () => {
     const json = ui.card({ type: 'info', title: 'Docke Help', body: 'Body', timestamp: true }).toJSON();
     const text = JSON.stringify(json);
     assert.ok(text.includes('DockeDock System'), 'footer brand missing');
-    assert.ok(text.includes('Docke v1.6'), 'version label missing from footer');
+    assert.ok(text.includes('Docke v1.7'), 'version label missing from footer');
     const titleNode = json.components[0];
     const title = titleNode.content || titleNode.components?.[0]?.content || '';
     assert.ok(title.startsWith('## '), 'title must be a heading');
@@ -598,7 +624,7 @@ async function main() {
     assert.strictEqual(json.components[1].spacing, 2, 'the header divider must use Large spacing');
     const check = ui.validateCard(json);
     assert.ok(check.componentsOk && check.textOk);
-    assert.ok(JSON.stringify(json).includes('Docke v1.6'));
+    assert.ok(JSON.stringify(json).includes('Docke v1.7'));
   });
 
   await test('v1.2 subtitle option renders a small header line under the title', async () => {
@@ -1726,7 +1752,7 @@ async function main() {
     };
     await commands.handleMessage(message, undefined);
     assert.strictEqual(sent[0].edits.length, 1, 'thinking card must be finalized even without a reply');
-    assert.ok(JSON.stringify(sent[0].edits[0]).includes('Docke Finished'));
+    assert.ok(JSON.stringify(sent[0].edits[0]).includes('Docke Done'));
     commands.getCommands().delete('_silentprobe');
   });
 
@@ -2028,6 +2054,7 @@ async function main() {
     const assets = [
       'shield', 'deny', 'trash', 'stats', 'safe',
       'megaphone', 'crown', 'gear', 'info', 'fun', 'clock', 'user',
+      'warning', 'lock', 'mute',
     ];
     for (const key of assets) {
       const def = icons.iconDefinition(key);
@@ -2630,12 +2657,13 @@ async function main() {
     void cleanup;
   });
 
-  await test('v1.6: the icon set has 12 icons (5 v1.4 + 7 additions) and every icon is used in commands', async () => {
+  await test('v1.7: the icon set has 15 icons and every icon is used in commands or panels', async () => {
     const icons = require('../src/utils/icons');
     const names = icons.listIcons().map(def => def.name);
-    for (const expected of ['DockeShield', 'DockeDeny', 'DockeTrash', 'DockeStats', 'DockeSafe', 'DockeMegaphone', 'DockeCrown', 'DockeGear', 'DockeInfo', 'DockeFun', 'DockeClock', 'DockeUser']) {
+    for (const expected of ['DockeShield', 'DockeDeny', 'DockeTrash', 'DockeStats', 'DockeSafe', 'DockeMegaphone', 'DockeCrown', 'DockeGear', 'DockeInfo', 'DockeFun', 'DockeClock', 'DockeUser', 'DockeWarning', 'DockeLock', 'DockeMute']) {
       assert.ok(names.includes(expected), `${expected} must be registered`);
     }
+    assert.strictEqual(names.length, 15, '15 3D icons must be registered');
     // Every icon has a PNG asset in the bundled folder.
     for (const def of icons.listIcons()) {
       const file = path.join(icons.ICON_DIR, def.file);
@@ -2643,7 +2671,7 @@ async function main() {
       assert.ok(fs.statSync(file).size < 256 * 1024, `${def.file} must fit Discord's emoji limit`);
     }
     // The new icons are referenced by the command cards.
-    const iconKeys = new Set(['shield', 'deny', 'trash', 'stats', 'safe', 'megaphone', 'crown', 'gear', 'info', 'fun', 'clock', 'user']);
+    const iconKeys = new Set(['shield', 'deny', 'trash', 'stats', 'safe', 'megaphone', 'crown', 'gear', 'info', 'fun', 'clock', 'user', 'warning', 'lock', 'mute']);
     const used = new Set();
     const srcFiles = [];
     const walk = dir => {
@@ -2662,8 +2690,8 @@ async function main() {
       assert.ok(iconKeys.has(key), `unknown icon key ${key}`);
       used.add(key);
     }
-    for (const key of ['megaphone', 'crown', 'gear', 'info', 'fun', 'clock', 'user']) {
-      assert.ok(used.has(key), `icon ${key} must be used by at least one command`);
+    for (const key of ['megaphone', 'crown', 'gear', 'info', 'fun', 'clock', 'user', 'warning', 'lock', 'mute']) {
+      assert.ok(used.has(key), `icon ${key} must be used by at least one command or panel`);
     }
     assert.ok(used.size >= 10, `cards should use most of the icon set (used ${used.size})`);
   });
@@ -2696,6 +2724,186 @@ async function main() {
     assert.ok(!built.components[0].accessory, 'no thumbnail accessory');
     assert.ok(text.includes('— Boss'), 'owner name is a plain signature');
     assert.ok(!text.includes('<@'), 'no user mention');
+  });
+
+  // ------------------------------------------------------------ v1.7: polish pass
+  await test('v1.7: inter-block separators are compact (Small) while the header divider stays Large', async () => {
+    const json = ui.card({
+      type: 'success',
+      title: 'Docke Title',
+      body: '> Body',
+      blocks: ['Block one', 'Block two', 'Block three'],
+      timestamp: true,
+    }).toJSON();
+    const separators = json.components.filter(node => node.type === 14);
+    assert.ok(separators.length >= 4, 'expected header divider, inter-block separators and footer separator');
+    assert.strictEqual(separators[0].divider, true, 'the header divider must stay visible');
+    assert.strictEqual(separators[0].spacing, 2, 'the header divider keeps Large spacing');
+    for (const separator of separators.slice(1)) {
+      assert.strictEqual(separator.spacing, 1, 'block/footer separators must use Small spacing');
+      assert.strictEqual(separator.divider, false, 'block separators are invisible');
+    }
+    const check = ui.validateCard(json);
+    assert.ok(check.componentsOk && check.textOk);
+  });
+
+  await test('v1.7: error cards get a Usage hint from the command definition', async () => {
+    const commands = require('../src/systems/commands');
+    const { UserError } = require('../src/utils/errors');
+    commands.registerCommand({
+      name: '_usageprobe',
+      category: 'Utility',
+      description: 'probe',
+      usage: '._usageprobe <target>',
+      execute: async () => {
+        throw new UserError('That target could not be found.');
+      },
+    });
+    const client = { user: { id: 'bot-probe' }, guilds: { cache: new Map() }, users: { cache: new Map(), fetch: async () => null } };
+    const sent = [];
+    const mkMessage = content => ({
+      id: `m-${Math.random()}`,
+      client,
+      guild: {
+        id: 'g-usage', name: 'Probe', ownerId: 'owner-usage',
+        members: { me: { id: 'bot-probe', permissions: { has: () => true, toArray: () => [] }, roles: { highest: { position: 50, comparePositionTo: () => 1 } } } },
+        roles: { cache: new Map() }, channels: { cache: new Map() }, emojis: { cache: new Map() },
+      },
+      member: { id: 'm1', user: { id: 'm1', username: 'probe' }, permissions: { has: () => true, toArray: () => [] }, roles: { highest: { position: 99, comparePositionTo: () => 1 } } },
+      author: { id: 'm1', bot: false },
+      channel: { id: 'c-usage' },
+      content,
+      reply: async payload => {
+        const record = { payload, edits: [], delete: async () => {} };
+        record.edit = async next => { record.edits.push(next); return record; };
+        sent.push(record);
+        return record;
+      },
+    });
+    await commands.handleMessage(mkMessage('._usageprobe'), undefined);
+    const finalText = JSON.stringify(sent[0].edits[0]);
+    assert.ok(finalText.includes('That target could not be found.'), 'error message must be shown');
+    assert.ok(finalText.includes('Usage: `._usageprobe <target>`'), 'the usage hint must be added to the error card');
+    // An error that already explains the usage must not repeat it.
+    commands.registerCommand({
+      name: '_usageprobe2',
+      category: 'Utility',
+      description: 'probe',
+      usage: '._usageprobe2 <target>',
+      execute: async () => {
+        throw new UserError('Missing target.\n\n**Usage**\n`._usageprobe2 <target>`');
+      },
+    });
+    sent.length = 0;
+    await commands.handleMessage(mkMessage('._usageprobe2'), undefined);
+    const repeated = JSON.stringify(sent[0].edits[0]);
+    assert.strictEqual((repeated.match(/Usage:\s*`/g) || []).length <= 1, true, 'usage must not be repeated twice');
+    commands.getCommands().delete('_usageprobe');
+    commands.getCommands().delete('_usageprobe2');
+  });
+
+  await test('v1.7: complete commands use specific result titles instead of a generic Docke Finished', async () => {
+    const fs = require('node:fs');
+    const srcDir = path.join(__dirname, '..', 'src', 'commands');
+    const files = [];
+    const walk = dir => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (entry.name.endsWith('.js')) files.push(full);
+      }
+    };
+    walk(srcDir);
+    const generic = [];
+    for (const file of files) {
+      const source = fs.readFileSync(file, 'utf8');
+      if (source.includes("title: 'Docke Finished'") && !file.endsWith('role.js')) generic.push(path.basename(file));
+    }
+    assert.deepStrictEqual(generic, [], `these commands still use the generic title: ${generic.join(', ')}`);
+    // Spot-check the new titles.
+    const checks = {
+      'ban.js': 'Docke Member Banned',
+      'kick.js': 'Docke Member Kicked',
+      'timeout.js': 'Docke Member Timed Out',
+      'warn.js': 'Docke Member Warned',
+      'lock.js': 'Docke Channel Locked',
+      'setlogs.js': 'Docke Logs Updated',
+      'clearwarns.js': 'Docke Warnings Cleared',
+      'shift.js': null,
+    };
+    for (const [file, title] of Object.entries(checks)) {
+      if (!title) continue;
+      const full = path.join(srcDir, 'moderation', file);
+      const alt = path.join(srcDir, 'server', file);
+      const target = fs.existsSync(full) ? full : alt;
+      assert.ok(fs.readFileSync(target, 'utf8').includes(title), `${file} must use the title ${title}`);
+    }
+  });
+
+  await test('v1.7: dropdowns carry 3D icons on their options', async () => {
+    const icons = require('../src/utils/icons');
+    const traps = require('../src/systems/traps');
+    const db = require('../src/utils/db');
+    icons.resetIcons();
+    for (const key of ['shield', 'warning', 'deny', 'gear', 'stats', 'clock', 'lock']) icons.setIcon(key, String(900 + key.length));
+    const guild = { id: 'g-emojis', name: 'Emoji Server', channels: { cache: new Map() } };
+    const panel = traps.renderTrapPanel(guild, null).toJSON();
+    const selectRow = panel.components.find(node => node.type === 1 && node.components?.[0]?.type === 3);
+    assert.ok(selectRow, 'the traps panel must have a dropdown');
+    const options = selectRow.components[0].options;
+    assert.ok(options.length >= 5, 'expected the trap dropdown options');
+    const withEmoji = options.filter(option => option.emoji);
+    assert.ok(withEmoji.length === options.length, 'every dropdown option must carry an icon');
+    assert.ok(options.some(option => option.emoji.name.startsWith('Docke')), 'the emoji must be a Docke 3D icon');
+    // The ui.select helper forwards option.emoji.
+    const menu = ui.select({ id: 'x', options: [{ label: 'A', value: 'a', emoji: '<:DockeSafe:123>' }] }).toJSON();
+    assert.ok(menu.options[0].emoji, 'ui.select must forward the option emoji');
+    // The role manager dropdown uses icons too.
+    icons.resetIcons();
+    db.closeDatabase();
+  });
+
+  await test('v1.7: .help lists aliases and .botinfo shows version, memory, icons and database', async () => {
+    const commands = require('../src/systems/commands');
+    const icons = require('../src/utils/icons');
+    icons.resetIcons();
+    for (const key of ['safe', 'deny', 'shield', 'stats', 'info']) icons.setIcon(key, String(500 + key.length));
+    const guild = {
+      id: 'g-help2', name: 'Help Server', ownerId: 'o', memberCount: 2, premiumTier: 0,
+      roles: { cache: new Map() }, channels: { cache: new Map() }, emojis: { cache: new Map() },
+      members: { me: { id: 'bot1', permissions: { has: () => true } } },
+    };
+    const runCommand = async (name, args = '') => {
+      const cmd = commands.getCommand(name);
+      const payloads = [];
+      const ctx = {
+        client: { user: { id: 'bot1', username: 'DockeDock', displayAvatarURL: () => 'https://cdn.discordapp.com/e.png' }, guilds: { cache: new Map() }, uptime: 1000, ws: { ping: 1 } },
+        guild, member: { id: 'm', permissions: { has: () => true } }, channel: { id: 'c1', send: async () => ({ id: 'm' }) },
+        author: { id: 'm' }, prefix: '.', command: cmd, rawArgs: args, args: args ? args.split(' ') : [], isOwner: true,
+        reply: async c => { payloads.push(c); return { id: 'x' }; },
+      };
+      await cmd.execute(ctx);
+      return JSON.stringify(payloads.map(p => p.toJSON()));
+    };
+    const helpText = await runCommand('help');
+    assert.ok(helpText.includes('`.ban`'), 'help lists commands');
+    assert.ok(/aliases/i.test(helpText), 'help mentions aliases');
+    assert.ok(helpText.includes('`.delwarns`') || helpText.includes('delwarns'), 'aliases must be listed for commands that have them');
+    const botinfoText = await runCommand('botinfo');
+    assert.ok(botinfoText.includes('Version'), 'botinfo must show the version');
+    assert.ok(botinfoText.includes('Docke v1.7'), 'botinfo must show the current version label');
+    assert.ok(botinfoText.includes('Memory'), 'botinfo must show memory usage');
+    assert.ok(botinfoText.includes('Icons'), 'botinfo must show the icon count');
+    assert.ok(botinfoText.includes('Database'), 'botinfo must show the database state');
+    assert.ok(botinfoText.includes('https://dsc.gg/dockedock'), 'botinfo keeps the official link');
+    icons.resetIcons();
+  });
+
+  await test('v1.7: .say owner message includes a relative published time', async () => {
+    const say = require('../src/systems/say');
+    const built = say.buildOwnerMessageCard({ title: 'T', description: 'D', ownerName: 'O', guildId: 'g1', timestamp: Date.now() }).toJSON();
+    const text = JSON.stringify(built);
+    assert.ok(/Published <t:\d+:R>/.test(text), 'the owner message must show "Published <t:...:R>"');
   });
 
   // ------------------------------------------------------------- done

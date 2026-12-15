@@ -34,7 +34,7 @@ const { icon: getIconMark } = require('./icons');
 const DOCKE_EMOJI_ID = '1582400428161630248';
 const DOCKE_EMOJI = `<:Docke:${DOCKE_EMOJI_ID}>`;
 const FOOTER_BRAND = 'DockeDock System';
-const VERSION_LABEL = 'Docke v1.6';
+const VERSION_LABEL = 'Docke v1.7';
 
 // 0 = unknown, 1 = available, -1 = unavailable. Defaults to available so the
 // branded title is used until the bot positively knows the emoji is missing.
@@ -96,21 +96,32 @@ function withIconMark(block, mark) {
   return `${mark} ${text}`;
 }
 
-// One unified brand color for every card: the Docke yellow (#FFD427).
-// Using a single accent everywhere keeps the look consistent and avoids the
-// harsh green/red/orange mix. Status is conveyed by the card content and by
-// the "This action cannot be undone" style warnings, not by color.
+// Brand yellow is the base identity; v1.7 adds soft status accents so the
+// user can recognise a result at a glance:
+//   success -> green, error -> red, warning -> orange, info/neutral -> yellow.
 const DOCKEDOCK_YELLOW = 0xffd427;
-const COLORS = {
-  success: DOCKEDOCK_YELLOW,
-  error: DOCKEDOCK_YELLOW,
-  warning: DOCKEDOCK_YELLOW,
+const STATUS_COLORS = {
+  success: 0x3ba55d,
+  error: 0xed4245,
+  warning: 0xfaa61a,
   info: DOCKEDOCK_YELLOW,
   neutral: DOCKEDOCK_YELLOW,
 };
+const COLORS = { ...STATUS_COLORS };
+
+// v1.7: each card type gets a default 3D icon when the caller did not pick one.
+// Pass `icon: null` to render a card with no icon at all. Icons only render
+// once they were uploaded (see utils/icons.js), so this is always safe.
+const AUTO_ICONS = {
+  success: 'safe',
+  error: 'deny',
+  warning: 'shield',
+  info: 'info',
+  neutral: null,
+};
 
 const DEFAULT_TITLES = {
-  success: 'Docke Finished',
+  success: 'Docke Done',
   error: 'Docke Error',
   warning: 'Docke Warning',
   info: 'Docke Info',
@@ -220,8 +231,10 @@ function validateCard(card) {
  * @param {object} options
  * @param {'success'|'error'|'warning'|'info'|'neutral'} [options.type]
  * @param {string} [options.title]
- * @param {string} [options.icon] 3D Fluency icon key (shield, deny, trash, stats, safe).
- *   Shown inside the description — never in the title (v1.5 rule).
+ * @param {string|null} [options.icon] 3D Fluency icon key (shield, deny, trash, stats, safe,
+ *   megaphone, crown, gear, info, fun, clock, user, warning, lock, mute).
+ *   Shown inside the description — never in the title (v1.5 rule). Omit for the
+ *   type default (v1.7), or pass `null` for no icon.
  * @param {string} [options.iconGuild] guild id for a guild-uploaded icon (fallback)
  * @param {string} [options.body]
  * @param {string[]} [options.blocks] extra text display blocks (already formatted)
@@ -282,7 +295,10 @@ function card(options = {}) {
   // v1.5: the requested 3D Fluency icon is placed at the start of the
   // description (never in the title). If the card has no description yet, the
   // icon becomes its own description line.
-  const iconMark = options.icon ? getIconMark(options.icon, options.iconGuild) : '';
+  // v1.7: when no icon is given the card type picks a sensible default
+  // (`icon: null` disables it explicitly).
+  const iconKey = options.icon === null ? null : options.icon !== undefined ? options.icon : AUTO_ICONS[type];
+  const iconMark = iconKey ? getIconMark(iconKey, options.iconGuild) : '';
   if (iconMark) {
     if (bodyBlocks.length) bodyBlocks[0] = withIconMark(bodyBlocks[0], iconMark);
     else bodyBlocks.push(iconMark);
@@ -313,7 +329,8 @@ function card(options = {}) {
   for (const block of bodyBlocks) {
     if (budget <= 0) break;
     if (renderedBlocks > 0) {
-      container.addSeparatorComponents(new SeparatorBuilder().setDivider(false).setSpacing(SeparatorSpacingSize.Large));
+      // v1.7: compact Small spacing between blocks (was Large) keeps cards tight.
+      container.addSeparatorComponents(new SeparatorBuilder().setDivider(false).setSpacing(SeparatorSpacingSize.Small));
     }
     const clamped = clampText(block, Math.max(40, budget));
     container.addTextDisplayComponents(new TextDisplayBuilder().setContent(clamped));
@@ -323,7 +340,7 @@ function card(options = {}) {
 
   if (mediaItems.length) {
     if (renderedBlocks > 0) {
-      container.addSeparatorComponents(new SeparatorBuilder().setDivider(false).setSpacing(SeparatorSpacingSize.Large));
+      container.addSeparatorComponents(new SeparatorBuilder().setDivider(false).setSpacing(SeparatorSpacingSize.Small));
     }
     const gallery = new MediaGalleryBuilder();
     for (const item of mediaItems.slice(0, 10)) {
@@ -386,23 +403,24 @@ function thinkingCard(commandName, prefix = '.') {
   return card({
     type: 'info',
     title: 'Docke Think..',
+    icon: 'clock',
     body: `> Working on ${label} — this message will update with the result.`,
     footer: false,
   });
 }
 
-/** Ready-made status cards */
+/** Ready-made status cards (v1.7: each carries its own default 3D icon) */
 function successCard(title, body, extra = {}) {
-  return card({ type: 'success', title: title || DEFAULT_TITLES.success, body, ...extra });
+  return card({ type: 'success', title: title || DEFAULT_TITLES.success, body, icon: 'safe', ...extra });
 }
 function errorCard(body, title, extra = {}) {
-  return card({ type: 'error', title: title || DEFAULT_TITLES.error, body, ...extra });
+  return card({ type: 'error', title: title || DEFAULT_TITLES.error, body, icon: 'deny', ...extra });
 }
 function warningCard(body, title, extra = {}) {
-  return card({ type: 'warning', title: title || DEFAULT_TITLES.warning, body, ...extra });
+  return card({ type: 'warning', title: title || DEFAULT_TITLES.warning, body, icon: 'shield', ...extra });
 }
 function infoCard(body, title, extra = {}) {
-  return card({ type: 'info', title: title || DEFAULT_TITLES.info, body, ...extra });
+  return card({ type: 'info', title: title || DEFAULT_TITLES.info, body, icon: 'info', ...extra });
 }
 function neutralCard(body, title, extra = {}) {
   return card({ type: 'neutral', title: title || DEFAULT_TITLES.neutral, body, ...extra });
@@ -464,6 +482,14 @@ function select({ id, options, placeholder, minValues = 1, maxValues = 1, disabl
       .setValue(String(option.value || 'none').slice(0, 100));
     if (option.description) built.setDescription(String(option.description).slice(0, 100));
     if (option.default) built.setDefault(true);
+    // v1.7: optional emoji on the option (a custom mention or a unicode emoji).
+    if (option.emoji) {
+      try {
+        built.setEmoji(option.emoji);
+      } catch {
+        // An unsupported emoji is simply ignored.
+      }
+    }
     return built;
   });
   if (!items.length) {
@@ -492,7 +518,9 @@ module.exports = {
   FOOTER_BRAND,
   VERSION_LABEL,
   DOCKEDOCK_YELLOW,
+  STATUS_COLORS,
   COLORS,
+  AUTO_ICONS,
   DEFAULT_TITLES,
   MAX_COMPONENTS,
   MAX_TEXT_BUDGET,

@@ -37,6 +37,7 @@ const {
 const { logEvent, kvBlock, userLine, markOwnAction } = require('./modlog');
 const { resolveMember, hasPermission } = require('../utils/discord');
 const { registerNamespace } = require('./interactions');
+const { icon } = require('../utils/icons');
 
 
 const PANEL_TTL_MS = 10 * 60 * 1000;
@@ -218,24 +219,29 @@ function renderPanel(session, actorMember, targetMember, notice) {
         id: `rolemgr:menu:${session.id}`,
         placeholder: 'Choose what to do with this member',
         options: [
+          // v1.7: dropdown options carry their 3D icon when uploaded.
           {
             label: 'Add Role',
             value: 'add',
+            emoji: icon('safe', guild?.id) || undefined,
             description: manageable.length ? 'Pick a role to give to this member' : 'No manageable roles for this member',
           },
           {
             label: 'Remove Role',
             value: 'remove',
+            emoji: icon('deny', guild?.id) || undefined,
             description: manageable.length ? 'Pick a role to take away from this member' : 'No manageable roles for this member',
           },
           {
             label: 'Refresh Panel',
             value: 'refresh',
+            emoji: icon('gear', guild?.id) || undefined,
             description: 'Reload the member roles and permissions',
           },
           {
             label: 'Close Panel',
             value: 'close',
+            emoji: icon('lock', guild?.id) || undefined,
             description: 'Close this role manager panel',
           },
         ],
@@ -246,6 +252,8 @@ function renderPanel(session, actorMember, targetMember, notice) {
   return card({
     type: 'info',
     title: 'Docke Role Manager',
+    icon: 'user',
+    iconGuild: guild?.id,
     thumbnail: targetMember.user.displayAvatarURL({ extension: 'png', size: 128 }),
     blocks,
     rows,

@@ -578,7 +578,7 @@ function renderCompletionCard(results) {
   }
   return card({
     type: failed.length > 0 ? 'warning' : 'success',
-    title: 'Docke Finished',
+    title: 'Docke Cleanup Complete',
     icon: failed.length > 0 ? 'deny' : 'safe',
     iconGuild: results.guildId || null,
     body: '> Cleanup operation completed.',

@@ -98,7 +98,8 @@ module.exports = {
     await ctx.reply(
       card({
         type: 'success',
-        title: 'Docke Finished',
+        title: 'Docke Channel Unlocked',
+        icon: 'lock',
         body: `> <#${target.id}> is now unlocked. Members can send messages again.`,
         blocks: [kvLines([['Channel', `<#${target.id}>`], ['Unlocked By', `<@${member.id}>`]])],
         timestamp: true,

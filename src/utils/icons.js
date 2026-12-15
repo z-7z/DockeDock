@@ -29,6 +29,10 @@ const ICONS = {
   fun: { key: 'fun', name: 'DockeFun', file: 'fun.png', description: 'Fun commands' },
   clock: { key: 'clock', name: 'DockeClock', file: 'clock.png', description: 'Time • latency • timeouts' },
   user: { key: 'user', name: 'DockeUser', file: 'user.png', description: 'Members • users' },
+  // v1.7: three more icons (warnings, locks and mutes).
+  warning: { key: 'warning', name: 'DockeWarning', file: 'warning.png', description: 'Warnings • cautions' },
+  lock: { key: 'lock', name: 'DockeLock', file: 'lock.png', description: 'Channel locks • protected resources' },
+  mute: { key: 'mute', name: 'DockeMute', file: 'mute.png', description: 'Timeouts • muted members' },
 };
 
 const mentions = new Map(); // key -> '<:DockeShield:123456789>' (application emojis: work everywhere)

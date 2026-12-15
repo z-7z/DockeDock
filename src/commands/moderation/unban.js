@@ -64,7 +64,7 @@ module.exports = {
     await ctx.reply(
       card({
         type: 'success',
-        title: 'Docke Finished',
+        title: 'Docke Member Unbanned',
         icon: 'safe',
         iconGuild: guild.id,
         body: '> The ban was removed. The user can join again with a valid invite.',

@@ -115,7 +115,7 @@ module.exports = {
     await ctx.reply(
       card({
         type: 'success',
-        title: 'Docke Finished',
+        title: 'Docke Protection Updated',
         icon: 'shield',
         iconGuild: ctx.guild?.id,
         blocks: [

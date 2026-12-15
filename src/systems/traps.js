@@ -1230,6 +1230,8 @@ function renderTrapPanel(guild, notice) {
     const glyph = guildIcon(guild.id, key);
     return glyph ? `${glyph} ` : '';
   };
+  // Dropdown option emojis must be the bare mention (no trailing space).
+  const optionMark = key => guildIcon(guild.id, key) || undefined;
   const statusLines = [
     `${mark('shield')}\`Spam Trap\`  ${status.spam.enabled ? `Enabled • <#${status.spam.channelId || 'unknown'}>` : 'Disabled'}`,
     `\`Spam Trap Room\`  ${status.spam.name ? `\`${escapeText(status.spam.name, 60)}\`` : 'Not created yet'}`,
@@ -1245,9 +1247,11 @@ function renderTrapPanel(guild, notice) {
         id: 'traps:action',
         placeholder: 'Choose a trap or setting to change',
         options: [
+          // v1.7: each dropdown option carries its 3D icon (when uploaded).
           {
             label: `A spams trap: ${status.spam.enabled ? 'Enabled' : 'Disabled'}`,
             value: 'spam',
+            emoji: optionMark('shield'),
             description: status.spam.enabled
               ? 'Disable it and delete the trap room'
               : 'Create one decoy room and enable the spam trap',
@@ -1255,31 +1259,37 @@ function renderTrapPanel(guild, notice) {
           {
             label: `A mrbest trap: ${status.mrbest.enabled ? 'Enabled' : 'Disabled'}`,
             value: 'mrbest',
+            emoji: optionMark('warning'),
             description: 'Ban accounts that post 4+ images in a burst',
           },
           {
             label: `A hackers trap: ${status.hackers.enabled ? 'Enabled' : 'Disabled'}`,
             value: 'hackers',
+            emoji: optionMark('deny'),
             description: 'Delete invites / NSFW links and apply a temporary ban',
           },
           {
             label: 'Trap Room Name',
             value: 'roomname',
+            emoji: optionMark('gear'),
             description: status.spam.name ? `Current: ${escapeText(status.spam.name, 60)}` : 'Set the decoy room name',
           },
           {
             label: 'Trap Room Stats',
             value: 'stats',
+            emoji: optionMark('stats'),
             description: 'Show the Trap Room message with bans, deleted messages and the ban log',
           },
           {
             label: 'Temp Ban Duration',
             value: 'duration',
+            emoji: optionMark('clock'),
             description: `Current: ${formatDuration(status.hackers.banSeconds)} (max 7d)`,
           },
           {
             label: `Active Temp Bans: ${activeTempBans}`,
             value: 'tempbans',
+            emoji: optionMark('lock'),
             description: 'Show temporary bans that are still active',
           },
         ],

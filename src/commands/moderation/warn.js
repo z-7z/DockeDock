@@ -72,8 +72,8 @@ module.exports = {
     await ctx.reply(
       card({
         type: 'success',
-        title: 'Docke Finished',
-        icon: 'info',
+        title: 'Docke Member Warned',
+        icon: 'warning',
         iconGuild: guild.id,
         blocks: [
           kvLines([
