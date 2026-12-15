@@ -4,7 +4,7 @@ DockeDock is a prefix-command Discord system bot for a Deobfuscation community: 
 
 - **Prefix commands only**: default prefix `.` (configurable with `PREFIX`).
 - **Components V2 only**: every bot response is a V2 container with text displays, buttons and select menus. No classic embeds, no content messages.
-- **Branding**: every card uses one fixed Docke yellow accent `#FFD427` — no per-type colors, so the look stays consistent across the bot. The single custom Docke emoji appears only at the start of card titles, exactly once, and is omitted automatically if no emoji is available. **Titles never contain any other emoji** — the 3D Fluency icons are shown inside the description instead (each card type gets a default icon: `safe` for success, `deny` for error, `shield` for warning, `info` for info, and the thinking card shows a clock). Titles are verb-first: `Docke Warned Member`, `Docke Banned Member`, `Docke Locked Channel`, `Docke Sent Message`. Footer: `DockeDock System • Docke v1.8`.
+- **Branding**: every card uses one fixed Docke yellow accent `#FFD427` — no per-type colors, so the look stays consistent across the bot. The single custom Docke emoji appears only at the start of card titles, exactly once, and is omitted automatically if no emoji is available. **Titles never contain any other emoji** — the 3D Fluency icons are shown inside the description instead (each card type gets a default icon: `safe` for success, `deny` for error, `shield` for warning, `info` for info, and the thinking card shows a clock). Titles are verb-first: `Docke Warned Member`, `Docke Banned Member`, `Docke Locked Channel`, `Docke Sent Message`. Footer: `DockeDock System • Docke v1.9`.
 - **3D Fluency icons**: the bot ships **12 icons** in `assets/icons/` (from the icons8 *3D Fluency* style): `shield` (protection / banned members), `deny` (blocked / failed bans), `trash` (deleted messages), `stats` (reports), `safe` (clean / success), `megaphone` (announcements / `.say`), `crown` (server owner), `gear` (settings), `info` (information / help), `fun` (fun commands), `clock` (time / latency) and `user` (members). On startup they are uploaded as **application emojis** named `DockeShield`, `DockeDeny`, `DockeTrash`, `DockeStats`, `DockeSafe`, `DockeMegaphone`, `DockeCrown`, `DockeGear`, `DockeInfo`, `DockeFun`, `DockeClock` and `DockeUser` (reusing existing ones, with a guild upload fallback) and used inside card **descriptions** (never in titles). If an icon is unavailable it is simply omitted.
 - **Buttons**: every interactive button is **grey** (`ButtonStyle.Secondary`) — blue, green and red styles are ignored so the whole bot looks uniform. Link buttons keep the link style.
 - **Automatic Docke emoji**: on startup the bot looks for a `Docke` emoji. If none exists it uploads `assets/docke-emoji.png` as an **application emoji** (available in every server the bot is in). If application emojis are unavailable it uploads it into each server where it has **Manage Expressions** (including servers it joins later). No manual emoji upload is needed.
@@ -73,9 +73,25 @@ DockeDock is a prefix-command Discord system bot for a Deobfuscation community: 
 
 Discord only allows letters, digits and underscores in emoji names, so separators like `-` or `~` are stored as `_` (`arena_hiii`). A format without `{name}` is rejected so the emoji never loses its own name; if a name is already taken, `_2`, `_3` is appended automatically.
 
+`.pull` — **public polls** (v1.9). Create a poll everyone can vote on; the card shows live bars, counts and percentages, and the dropdown records the member's single vote:
+
+| Command | Description |
+| --- | --- |
+| `.pull create <question> \| <option> \| <option>` | Post a public poll in this channel (2–10 options). |
+| `.pull create #channel <question> \| <option> \| <option>` | Post the poll in another text channel. |
+| `.pull list` / `.pull list all` | List open polls (or every poll) with the leading option. |
+| `.pull results <id>` | Show a poll and its tally again. |
+| `.pull close <id>` | End a poll (the author or a member with **Manage Messages**). |
+
+Aliases: `.poll`, `.vote`. One vote per member (picking another option replaces the previous vote); closed polls refuse new votes.
+
+`.remind <duration> <text>` — set a personal reminder in this channel (10 seconds to 1 year, up to 20 pending per member). `.remind list` shows pending reminders, `.remind cancel <id>` removes one. Reminders persist in SQLite, so they survive restarts; the reminder card pings its owner when due (a direct message is used when the channel is gone).
+
+`.snipe [count]` — **Manage Messages** — show the last deleted message(s) in this channel (up to 5, kept for 10 minutes) recorded by the `messageDelete` event.
+
 ### Fun
 
-`.8ball <question>`, `.coinflip`, `.dice [count]`, `.compliment [@user]`.
+`.8ball <question>`, `.coinflip`, `.dice [count]`, `.compliment [@user]`, `.giveaway [#channel]` (v1.9).
 
 ### Server Management
 
@@ -84,11 +100,12 @@ Discord only allows letters, digits and underscores in emoji names, so separator
 | `.setlogs #channel` | Set the moderation log channel. |
 | `.protect <list|add|remove> <type> <resource>` | Protect channels, roles, emojis and stickers from `.kill`. |
 | `.kill` | Controlled cleanup flow with select menus, previews and typed confirmation. |
-| `.say [#channel]` | **Administrator only.** Speak on behalf of the server owner: opens a Docke Say panel, the **Write Owner Message** button opens a two-textbox modal (**Title** + **Description**) and the submitted card is posted in the channel (or in `#channel`) with the owner's name (no picture) and a megaphone/crown icon. |
+| `.say [#channel]` | **Administrator only.** Speak on behalf of the server owner: opens a Docke Say panel with a **channel picker** (text/announcement channels), the **Write Owner Message** button opens a two-textbox modal (**Title** + **Description**) and the submitted card is posted in the picked channel with the owner's name (no picture) and a megaphone/crown icon. |
+| `.welcome [#channel] <message>` | Set the welcome channel and message posted when a member joins (placeholders `{user}`, `{name}`, `{server}`, `{count}`). `.welcome status`, `.welcome test`, `.welcome off`. **Manage Server**. |
 
 ## `.say` — owner messages
 
-`.say` is restricted to members with the **Administrator** permission (and the server owner); regular members are refused with an ephemeral error. Because Discord modals can only be opened from an interaction, the command posts a small **Docke Say** panel whose **Write Owner Message** button opens the modal:
+`.say` is restricted to members with the **Administrator** permission (and the server owner); regular members are refused with an ephemeral error. Because Discord modals can only be opened from an interaction, the command posts a small **Docke Say** panel whose **Write Owner Message** button opens the modal. Since **v1.9** the panel also carries a **channel dropdown** (Discord's channel select, text and announcement channels only): picking another channel redraws the panel for that channel, so the message can be sent anywhere without re-running the command:
 
 1. **Title** — a short textbox (the card title, up to 80 characters). Only the Docke emoji is added to the title (v1.5 branding rule); any other emoji the administrator types is kept as written in the title text.
 2. **Description** — a paragraph textbox (the message body, up to 2000 characters).
@@ -121,6 +138,29 @@ Temporary bans are stored in SQLite (`temp_bans` table) and survive bot restarts
    - **Select Specific**: press `Confirm Delete`.
    - **Delete All**: press `Confirm Delete`, then type the exact phrase in the modal (`DELETE ALL ROOMS`, `DELETE ALL CATEGORIES`, `DELETE ALL ROLES`, `DELETE ALL EMOJIS`, or the `... AND CHILDREN` / `... AND STICKERS` variants).
 6. Results report what was actually deleted, failed and skipped. Confirmation windows expire after 2 minutes and panels after 3 minutes; `Cancel` works at every stage.
+
+## `.giveaway` — giveaways
+
+`.giveaway` (alias `.gw`, **Manage Server**) opens a small Components V2 panel with a **channel picker**, **Create Giveaway** and **Cancel** buttons. The button opens a modal with four fields: **Prize**, **Duration** (`10m`, `2h`, `1d`, 30 seconds to 30 days), **Winners** (1–20) and an optional **Channel ID** (the picked channel is used when it is empty).
+
+The giveaway card is posted in the channel with a single grey **Enter Giveaway** button that toggles the member's entry (press again to leave); every press redraws the card with the fresh entry count. Entries live in SQLite (`giveaways`, `giveaway_entries`), one entry per member. A watcher runs every 15 seconds (and once shortly after startup, so giveaways that ended while the bot was offline still finish): it re-checks eligibility (member still in the server, required role still held, account age), picks random winners, edits the card to its ended state (winners listed, button removed) and writes `Started Giveaway` / `Ended Giveaway` to the moderation log. Pressing the button on an ended giveaway answers privately that it has ended.
+
+| Command | Description |
+| --- | --- |
+| `.giveaway [#channel]` | Open the creation panel (optionally preselecting a channel). |
+| `.giveaway list` | List active giveaways with their ID, prize, end time and entry count. |
+| `.giveaway end <id>` | End a giveaway now and draw the winners. |
+| `.giveaway reroll <id>` | Draw fresh winners among every entry. |
+
+## `.pull` — public polls
+
+`.pull` (aliases `.poll`, `.vote`) posts a public poll card: the question as a heading, one vote bar per option (`14`-cell bar, count and percentage), the totals and a dropdown of the options. Choosing an option records the member's single vote (a new choice replaces the old one) and redraws the card so everyone sees the live tally. Votes are stored in SQLite (`polls`, `poll_votes`) with a single row per `(poll, member)`. `.pull close <id>` removes the dropdown and edits the original card; a vote on a closed poll is answered privately without being saved.
+
+## `.remind`, `.snipe` and `.welcome`
+
+- **`.remind`** stores a personal reminder in SQLite (`reminders`) and the watcher delivers it when due — the reminder card pings its owner (with `allowed_mentions` naming only that member), falling back to a direct message if the channel is gone.
+- **`.snipe`** keeps a small in-memory buffer of the last deleted messages per channel (`messageDelete` event, bots and empty messages ignored, 5 per channel, 10 minutes).
+- **`.welcome`** stores the welcome channel and message in `settings`. When a human member joins, `guildMemberAdd` posts a **Docke Welcome** card with `{user}`, `{name}`, `{server}` and `{count}` replaced. Bots are never welcomed.
 
 ## Setup
 
@@ -195,7 +235,7 @@ Sightengine free accounts include a monthly operation quota; check the plan on t
 
 ## Persistence
 
-SQLite tables: `settings` (per-guild configuration), `warnings`, `trusted_bots`, `trusted_invites`, and `protected_resources`. If SQLite cannot be opened (for example a read-only filesystem without `/data`), the bot falls back to an in-memory store and logs a warning so it still runs.
+SQLite tables: `settings` (per-guild configuration), `warnings`, `trusted_bots`, `trusted_invites`, `protected_resources`, `trap_stats` / `trap_log`, and since v1.9 `giveaways`, `giveaway_entries`, `polls`, `poll_votes` and `reminders`. If SQLite cannot be opened (for example a read-only filesystem without `/data`), the bot falls back to an in-memory store and logs a warning so it still runs.
 
 ## Emoji and branding
 
@@ -209,9 +249,22 @@ SQLite tables: `settings` (per-guild configuration), `warnings`, `trusted_bots`,
 npm test
 ```
 
-Runs offline checks for parsing, Components V2 limits, the unified card accent color, title emoji behavior (Docke emoji only, icons in descriptions), the automatic application/guild emoji upload, the 3D Fluency icon set (12 assets, upload/reuse, icon-less fallback, usage across commands), the grey-button rule, the official-link placement, the Trap Room stats card and ban log, the failed-ban `Docke Failed` fallback, the `.say` modal/command/owner card (no picture, no link), presence rotation and the in-card thinking flow, invite validation, SQLite persistence (including `trap_stats` / `trap_log`), NSFW thresholds and URL safety, cleanup protection and deletion logic, command loading, role hierarchy rules, the dropdown-driven panels and the interaction acknowledgement / router safety net.
+Runs offline checks for parsing, Components V2 limits, the unified card accent color, title emoji behavior (Docke emoji only, icons in descriptions), the automatic application/guild emoji upload, the 3D Fluency icon set (12 assets, upload/reuse, icon-less fallback, usage across commands), the grey-button rule, the official-link placement, the Trap Room stats card and ban log, the failed-ban `Docke Failed` fallback, the `.say` modal/command/owner card (no picture, no link), presence rotation and the in-card thinking flow, invite validation, SQLite persistence (including `trap_stats` / `trap_log`), NSFW thresholds and URL safety, cleanup protection and deletion logic, command loading, role hierarchy rules, the dropdown-driven panels, the interaction acknowledgement / router safety net, and the v1.9 features (giveaway/poll/reminder storage round-trips, giveaway card and entry toggle, winner drawing and expiry watcher, poll parsing/card/votes, reminder delivery, snipe buffer, welcome placeholders and the `.say` channel picker).
 
 ## Version
+
+**Docke v1.9** — released on GitHub as the `v1.9` tag/release.
+
+### v1.9 changes
+
+- **`.say` channel picker**: the Docke Say panel now carries a channel dropdown (text and announcement channels with the current channel preselected). Picking a channel redraws the panel with that channel baked into the **Write Owner Message** button, so the modal posts to the chosen channel. The `.say [#channel]` command form is unchanged and the modal still has exactly two textboxes.
+- **`.giveaway`** (`.gw`): new giveaway system with a creation panel (channel picker + Create/Cancel), a four-field modal, a grey **Enter Giveaway** button that toggles an entry, SQLite persistence, an expiry watcher every 15 seconds, eligibility checks (required role / account age), automatic winner drawing, `.giveaway list`, `.giveaway end <id>` and `.giveaway reroll <id>`, plus `Started Giveaway` / `Ended Giveaway` logs.
+- **`.pull`** (`.poll`, `.vote`): public poll system — `.pull create Question? | Option A | Option B` posts a poll card with vote bars, percentages, totals and a voting dropdown; one vote per member (a new choice replaces the old vote); `.pull list`, `.pull results <id>` and `.pull close <id>`.
+- **`.remind`**: personal reminders with `.remind <duration> <text>`, `.remind list` and `.remind cancel <id>`; delivered by a watcher with a ping to the owner.
+- **`.snipe [count]`**: shows the last deleted messages in the channel (in-memory, 5 per channel, 10 minutes, Manage Messages).
+- **`.welcome`**: welcome channel and message with `{user}`, `{name}`, `{server}` and `{count}` placeholders, `.welcome status`, `.welcome test` and `.welcome off`.
+- **Storage**: new SQLite tables `giveaways`, `giveaway_entries`, `polls`, `poll_votes` and `reminders` (with matching in-memory fallbacks when SQLite is unavailable).
+- **Version label**: `Docke v1.9` in card footers and `.botinfo`.
 
 **Docke v1.8** — released on GitHub as the `v1.8` tag/release.
 

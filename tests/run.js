@@ -517,6 +517,7 @@ async function main() {
       'roleinfo', 'channelinfo', 'banner',
       'antiraid', 'call', 'kill', 'setlogs', 'help', 'protect', 'trustinvite', 'traps',
       '8ball', 'coinflip', 'dice', 'compliment',
+      'say', 'giveaway', 'pull', 'remind', 'snipe', 'welcome',
     ];
     for (const name of expected) {
       assert.ok(loaded.has(name), `missing command ${name}`);
@@ -575,7 +576,7 @@ async function main() {
     const json = ui.card({ type: 'info', title: 'Docke Help', body: 'Body', timestamp: true }).toJSON();
     const text = JSON.stringify(json);
     assert.ok(text.includes('DockeDock System'), 'footer brand missing');
-    assert.ok(text.includes('Docke v1.8'), 'version label missing from footer');
+    assert.ok(text.includes('Docke v1.9'), 'version label missing from footer');
     const titleNode = json.components[0];
     const title = titleNode.content || titleNode.components?.[0]?.content || '';
     assert.ok(title.startsWith('## '), 'title must be a heading');
@@ -624,7 +625,7 @@ async function main() {
     assert.strictEqual(json.components[1].spacing, 2, 'the header divider must use Large spacing');
     const check = ui.validateCard(json);
     assert.ok(check.componentsOk && check.textOk);
-    assert.ok(JSON.stringify(json).includes('Docke v1.8'));
+    assert.ok(JSON.stringify(json).includes('Docke v1.9'));
   });
 
   await test('v1.2 subtitle option renders a small header line under the title', async () => {
@@ -2891,7 +2892,7 @@ async function main() {
     assert.ok(helpText.includes('`.delwarns`') || helpText.includes('delwarns'), 'aliases must be listed for commands that have them');
     const botinfoText = await runCommand('botinfo');
     assert.ok(botinfoText.includes('Version'), 'botinfo must show the version');
-    assert.ok(botinfoText.includes('Docke v1.8'), 'botinfo must show the current version label');
+    assert.ok(botinfoText.includes('Docke v1.9'), 'botinfo must show the current version label');
     assert.ok(botinfoText.includes('Memory'), 'botinfo must show memory usage');
     assert.ok(botinfoText.includes('Icons'), 'botinfo must show the icon count');
     assert.ok(botinfoText.includes('Database'), 'botinfo must show the database state');
@@ -2948,6 +2949,630 @@ async function main() {
     assert.strictEqual(modlog.eventTitle('timeout'), 'Timed Out Member');
     assert.strictEqual(modlog.eventTitle('unwarn'), 'Removed Warning');
     assert.strictEqual(modlog.eventTitle('message-delete'), 'Deleted Messages');
+  });
+
+
+  // ------------------------------------------------------------ v1.9: new features
+  // The v1.7 icon test closed the database; reopen it for the v1.9 tests.
+  initDatabase(config);
+
+  await test('v1.9: database round-trips giveaways, entries, polls, votes and reminders', async () => {
+    const db = require('../src/utils/db');
+    const g = db.createGiveaway('g-v19-db', {
+      prize: 'Nitro Classic', winners: 2, endsAt: Date.now() + 60_000,
+      channelId: 'c1', messageId: 'm1', hostId: 'h1', requiredRole: 'r1', requiredDays: 7,
+    });
+    assert.ok(g && g.id, 'giveaway must be created');
+    assert.strictEqual(g.status, 'active');
+    assert.strictEqual(g.required_days, 7);
+    assert.strictEqual(db.addGiveawayEntry(g.id, 'u1', 'alice'), true);
+    assert.strictEqual(db.addGiveawayEntry(g.id, 'u1', 'alice'), false, 'duplicate entries are ignored');
+    db.addGiveawayEntry(g.id, 'u2', 'bob');
+    assert.strictEqual(db.countGiveawayEntries(g.id), 2);
+    assert.strictEqual(db.hasGiveawayEntry(g.id, 'u1'), true);
+    db.removeGiveawayEntry(g.id, 'u2');
+    assert.strictEqual(db.countGiveawayEntries(g.id), 1);
+    assert.ok(db.listAllActiveGiveaways().some(row => row.id === g.id));
+    const ended = db.updateGiveaway(g.id, { status: 'ended', ended_at: Date.now(), winner_ids: ['u1'] });
+    assert.deepStrictEqual(ended.winner_ids, ['u1']);
+    assert.strictEqual(db.listGiveaways('g-v19-db', 'ended').length, 1);
+
+    const poll = db.createPoll('g-v19-db', { question: 'Pizza?', options: ['Yes', 'No'], channelId: 'c1', messageId: 'pm1', hostId: 'h1' });
+    assert.ok(poll.id);
+    assert.deepStrictEqual(poll.options, ['Yes', 'No']);
+    db.setPollVote(poll.id, 'u1', 0);
+    db.setPollVote(poll.id, 'u1', 1);
+    assert.strictEqual(db.getPollVote(poll.id, 'u1').option_index, 1, 'a member has one vote that can change');
+    assert.strictEqual(db.listPollVotes(poll.id).length, 1);
+    db.clearPollVote(poll.id, 'u1');
+    assert.strictEqual(db.getPollVote(poll.id, 'u1'), null);
+    const closed = db.updatePoll(poll.id, { status: 'closed', closed_at: Date.now() });
+    assert.strictEqual(closed.status, 'closed');
+
+    const rem = db.createReminder('g-v19-db', { channelId: 'c1', userId: 'u1', text: 'Check tickets', remindAt: Date.now() + 1000 });
+    assert.ok(rem.id);
+    assert.strictEqual(db.listReminders('g-v19-db', 'u1').length, 1);
+    assert.strictEqual(db.cancelReminder('g-v19-db', 'u1', rem.id), true);
+    assert.strictEqual(db.listReminders('g-v19-db', 'u1').length, 0);
+    const rem2 = db.createReminder('g-v19-db', { channelId: 'c1', userId: 'u2', text: 'Send report', remindAt: Date.now() - 10 });
+    assert.ok(db.listAllPendingReminders().some(row => row.id === rem2.id));
+    db.updateReminder(rem2.id, { status: 'sent', sent_at: Date.now() });
+    assert.ok(!db.listAllPendingReminders().some(row => row.id === rem2.id));
+  });
+
+  await test('v1.9: giveaway input parsing validates prize, duration and winners', async () => {
+    const giveaway = require('../src/systems/giveaway');
+    const ok = giveaway.parseGiveawayInput({ prize: '  Nitro  ', duration: '10m', winners: '2' });
+    assert.strictEqual(ok.prize, 'Nitro');
+    assert.strictEqual(ok.durationSeconds, 600);
+    assert.strictEqual(ok.winners, 2);
+    assert.throws(() => giveaway.parseGiveawayInput({ prize: '', duration: '10m', winners: '1' }), /prize/i);
+    assert.throws(() => giveaway.parseGiveawayInput({ prize: 'X', duration: '10s', winners: '1' }), /duration/i);
+    assert.throws(() => giveaway.parseGiveawayInput({ prize: 'X', duration: '40d', winners: '1' }), /duration/i);
+    assert.throws(() => giveaway.parseGiveawayInput({ prize: 'X', duration: '10m', winners: '99' }), /winners/i);
+    assert.throws(() => giveaway.parseGiveawayInput({ prize: 'X', duration: 'nonsense', winners: '1' }), /duration/i);
+  });
+
+  await test('v1.9: giveaway card shows a grey Enter button while active and winners when ended', async () => {
+    const giveaway = require('../src/systems/giveaway');
+    const base = {
+      id: 7, guild_id: 'g1', channel_id: 'c1', message_id: 'm1', host_id: 'h1',
+      prize: 'Nitro', winners: 1, ends_at: Date.now() + 60_000, required_role: null, required_days: 0,
+      status: 'active', created_at: Date.now(), ended_at: null, winner_ids: [],
+    };
+    const active = giveaway.buildGiveawayCard(base, { entryCount: 3 }).toJSON();
+    const activeText = JSON.stringify(active);
+    assert.ok(activeText.includes('Enter Giveaway'), 'active card needs the entry button');
+    assert.ok(activeText.includes('giveaway:enter:7'), 'the button is bound to the giveaway id');
+    const styles = activeText.match(/\"style\":(\d+)/g) || [];
+    assert.ok(styles.length > 0 && styles.every(entry => entry === '\"style\":2'), 'the button must be grey');
+    assert.ok(activeText.includes('Entries') && activeText.includes('3'), 'entry count is shown');
+
+    const ended = giveaway.buildGiveawayCard({ ...base, status: 'ended', ended_at: Date.now(), winner_ids: ['u1'] }, { entryCount: 3 }).toJSON();
+    const endedText = JSON.stringify(ended);
+    assert.ok(!endedText.includes('Enter Giveaway'), 'ended card must not offer the button');
+    assert.ok(endedText.includes('<@u1>'), 'ended card names the winners');
+    assert.ok(endedText.includes('Docke Giveaway Ended'));
+  });
+
+  await test('v1.9: giveaway enter button toggles an entry and draws winners on end', async () => {
+    const giveaway = require('../src/systems/giveaway');
+    const db = require('../src/utils/db');
+    const guildId = 'g-v19-gw';
+    const sentEdits = [];
+    const channel = {
+      id: 'c-gw',
+      isTextBased: () => true,
+      send: async () => ({ id: 'msg-gw', edit: async payload => { sentEdits.push(payload); return {}; } }),
+      messages: { fetch: async () => ({ edit: async payload => { sentEdits.push(payload); return {}; } }) },
+    };
+    const guild = {
+      id: guildId, name: 'GW Server', ownerId: 'o1',
+      channels: { cache: new Map([['c-gw', channel]]), fetch: async () => channel },
+      members: {
+        cache: new Map([
+          ['u1', { id: 'u1', user: { id: 'u1', username: 'alice', bot: false }, roles: { cache: new Map() } }],
+          ['u2', { id: 'u2', user: { id: 'u2', username: 'bob', bot: false }, roles: { cache: new Map() } }],
+        ]),
+        fetch: async () => null,
+      },
+      roles: { cache: new Map() },
+    };
+    const record = await giveaway.createAndPostGiveaway({
+      guild, channel, host: { id: 'h1', username: 'host' },
+      prize: 'Nitro', durationSeconds: 600, winners: 1,
+    });
+    assert.ok(record && record.id, 'giveaway must be saved');
+    assert.strictEqual(record.message_id, 'msg-gw');
+
+    // Enter through the interaction handler (ACK → editReply).
+    const calls = [];
+    const mkIx = (userId, username) => {
+      const ix = {
+        guild, guildId, channelId: 'c-gw',
+        user: { id: userId, username },
+        member: guild.members.cache.get(userId),
+        values: [],
+        deferred: false, replied: false,
+        isButton: () => true, isAnySelectMenu: () => false, isModalSubmit: () => false,
+        isRepliable: () => true,
+        deferUpdate: async () => { calls.push('deferUpdate'); ix.deferred = true; },
+        editReply: async payload => { calls.push('editReply'); ix.replied = true; ix.lastPayload = payload; },
+        update: async () => { calls.push('update'); ix.replied = true; },
+        reply: async payload => { calls.push('reply'); ix.lastPayload = payload; },
+        followUp: async payload => { calls.push('followUp'); ix.lastPayload = payload; },
+      };
+      return ix;
+    };
+    const ix1 = mkIx('u1', 'alice');
+    await giveaway._internal.handleEnter(ix1, { action: 'enter', rest: [String(record.id)] });
+    assert.strictEqual(db.hasGiveawayEntry(record.id, 'u1'), true, 'the member is entered');
+    assert.ok(calls.includes('deferUpdate'), 'the interaction is acknowledged first');
+    assert.ok(JSON.stringify(ix1.lastPayload).includes('1'), 'the card shows the new entry count');
+    // Pressing again leaves the giveaway.
+    const ix2 = mkIx('u1', 'alice');
+    await giveaway._internal.handleEnter(ix2, { action: 'enter', rest: [String(record.id)] });
+    assert.strictEqual(db.hasGiveawayEntry(record.id, 'u1'), false, 'pressing again removes the entry');
+
+    // Requirements: role gate refuses a member without the role.
+    const gated = db.createGiveaway(guildId, {
+      prize: 'Gated', winners: 1, endsAt: Date.now() + 60_000, channelId: 'c-gw', messageId: 'msg-gated',
+      hostId: 'h1', requiredRole: 'r-gold',
+    });
+    const deniedIx = mkIx('u2', 'bob');
+    await giveaway._internal.handleEnter(deniedIx, { action: 'enter', rest: [String(gated.id)] });
+    assert.strictEqual(db.hasGiveawayEntry(gated.id, 'u2'), false, 'role-gated giveaway refuses members without the role');
+    assert.ok(JSON.stringify(deniedIx.lastPayload).includes('role'), 'the refusal explains the missing role');
+    db.updateGiveaway(gated.id, { status: 'ended', ended_at: Date.now() });
+
+    // Drawing: two entries, one winner.
+    db.addGiveawayEntry(record.id, 'u1', 'alice');
+    db.addGiveawayEntry(record.id, 'u2', 'bob');
+    const client = { guilds: { cache: new Map([[guildId, guild]]) } };
+    const ended = await giveaway.endGiveaway(client, db.getGiveaway(record.id));
+    assert.strictEqual(ended.status, 'ended');
+    assert.strictEqual(ended.winner_ids.length, 1);
+    assert.ok(['u1', 'u2'].includes(ended.winner_ids[0]), 'the winner is one of the entries');
+    assert.ok(sentEdits.length > 0, 'the card was edited to its ended state');
+    assert.ok(JSON.stringify(sentEdits[sentEdits.length - 1]).includes('Docke Giveaway Ended'));
+    assert.strictEqual((await giveaway.endGiveaway(client, ended)).status, 'ended', 'ending twice is a no-op');
+
+    // The watcher picks up expired giveaways.
+    const expired = db.createGiveaway(guildId, {
+      prize: 'Expired', winners: 1, endsAt: Date.now() - 1000, channelId: 'c-gw', messageId: 'msg-exp',
+      hostId: 'h1',
+    });
+    const processed = await giveaway.processExpiredGiveaways(client);
+    assert.ok(processed.some(row => row.id === expired.id), 'expired giveaways end automatically');
+    assert.strictEqual(db.getGiveaway(expired.id).status, 'ended');
+  });
+
+  await test('v1.9: giveaway creation modal and panel route through the interaction router', async () => {
+    const giveaway = require('../src/systems/giveaway');
+    const { routeInteraction } = require('../src/systems/interactions');
+    const db = require('../src/utils/db');
+    const guildId = 'g-v19-modal';
+    const posted = [];
+    const channel = {
+      id: 'c-modal',
+      isTextBased: () => true,
+      permissionsFor: () => ({ has: () => true }),
+      send: async payload => { posted.push(payload); return { id: 'msg-modal', edit: async () => ({}) }; },
+      messages: { fetch: async () => null },
+    };
+    const guild = {
+      id: guildId, name: 'Modal Server', ownerId: 'o1',
+      channels: { cache: new Map([['c-modal', channel]]), fetch: async () => channel },
+      members: { cache: new Map(), me: { id: 'bot1', permissions: { has: () => true } } },
+      roles: { cache: new Map() },
+    };
+    const { PermissionFlagsBits } = require('discord.js');
+    const calls = [];
+    const mkIx = overrides => {
+      const ix = {
+        guild, guildId, channelId: 'c-modal', channel,
+        user: { id: 'admin1', username: 'admin' },
+        member: { id: 'admin1', permissions: { has: flag => flag === PermissionFlagsBits.ManageGuild } },
+        memberPermissions: { has: flag => flag === PermissionFlagsBits.ManageGuild },
+        values: [],
+        customId: 'giveaway:open:c-modal',
+        deferred: false, replied: false,
+        isButton: () => true, isAnySelectMenu: () => false, isModalSubmit: () => false,
+        isFromMessage: () => false, isRepliable: () => true,
+        deferUpdate: async () => { calls.push('deferUpdate'); ix.deferred = true; },
+        editReply: async payload => { calls.push('editReply'); ix.replied = true; ix.lastPayload = payload; },
+        update: async () => { calls.push('update'); ix.replied = true; },
+        reply: async payload => { calls.push('reply'); ix.replied = true; ix.lastPayload = payload; },
+        followUp: async payload => { calls.push('followUp'); ix.replied = true; ix.lastPayload = payload; },
+        ...overrides,
+      };
+      return ix;
+    };
+
+    // Panel select redraws the panel with the chosen channel.
+    const selectIx = mkIx({
+      customId: 'giveaway:panel:none',
+      isButton: () => false, isAnySelectMenu: () => true,
+      values: ['c-modal'],
+    });
+    await routeInteraction(selectIx);
+    assert.ok(calls.includes('deferUpdate'), 'the channel picker ACKs first');
+    assert.ok(JSON.stringify(selectIx.lastPayload).includes('c-modal'), 'the panel now carries the chosen channel');
+    assert.ok(JSON.stringify(selectIx.lastPayload).includes('giveaway:open:c-modal'), 'the create button targets the chosen channel');
+
+    // Create button opens the modal.
+    const opened = [];
+    const openIx = mkIx({ showModal: async modal => opened.push(modal) });
+    await routeInteraction(openIx);
+    assert.strictEqual(opened.length, 1, 'the create button opens a modal');
+    const modalJson = opened[0].toJSON();
+    assert.ok(modalJson.custom_id.startsWith('giveaway:modal:'));
+    const fields = modalJson.components.flatMap(row => row.components);
+    assert.strictEqual(fields.length, 4, 'prize, duration, winners, optional channel');
+    assert.strictEqual(fields[0].custom_id, 'giveaway_prize');
+    assert.strictEqual(fields[0].required, true);
+    assert.strictEqual(fields[3].custom_id, 'giveaway_channel');
+    assert.strictEqual(fields[3].required, false);
+
+    // Modal submit creates the giveaway and posts the card.
+    calls.length = 0;
+    const submitIx = mkIx({
+      customId: 'giveaway:modal:c-modal',
+      isButton: () => false, isModalSubmit: () => true,
+      reply: async payload => { calls.push('reply'); submitIx.replied = true; submitIx.replyPayload = payload; submitIx.lastPayload = payload; },
+      fields: {
+        getTextInputValue: id => ({
+          giveaway_prize: 'Steam Key',
+          giveaway_duration: '2h',
+          giveaway_winners: '3',
+          giveaway_channel: '',
+        }[id] || ''),
+      },
+    });
+    await routeInteraction(submitIx);
+    assert.ok(calls.includes('reply'), 'the modal submit ACKs first with an ephemeral thinking card (type 4)');
+    assert.ok(submitIx.replyPayload && (submitIx.replyPayload.flags & 64) === 64, 'the modal ACK is ephemeral');
+    assert.ok(JSON.stringify(submitIx.replyPayload).includes('Docke Think'), 'the modal ACK shows the thinking card');
+    assert.strictEqual(posted.length, 1, 'one giveaway card is posted');
+    assert.ok(JSON.stringify(posted[0]).includes('Steam Key'));
+    const saved = db.listGiveaways(guildId, 'active')[0];
+    assert.ok(saved, 'the giveaway is stored');
+    assert.strictEqual(saved.prize, 'Steam Key');
+    assert.strictEqual(saved.winners, 3);
+    assert.ok(JSON.stringify(submitIx.lastPayload).includes('Docke Created Giveaway'));
+    db.updateGiveaway(saved.id, { status: 'ended', ended_at: Date.now() });
+
+    // Non-managers are refused on the button.
+    let modalOpened = [];
+    const deniedIx = mkIx({
+      member: { id: 'm1', permissions: { has: () => false } },
+      memberPermissions: { has: () => false },
+      showModal: async modal => modalOpened.push(modal),
+    });
+    await routeInteraction(deniedIx);
+    assert.strictEqual(modalOpened.length, 0, 'non-managers cannot open the modal');
+    assert.ok(JSON.stringify(deniedIx.lastPayload).includes('Manage Server'));
+  });
+
+  await test('v1.9: poll parsing validates questions and options', async () => {
+    const polls = require('../src/systems/polls');
+    const parsed = polls.parsePollArgs('Best game? | Minecraft | Terraria | Roblox');
+    assert.strictEqual(parsed.question, 'Best game?');
+    assert.deepStrictEqual(parsed.options, ['Minecraft', 'Terraria', 'Roblox']);
+    const withChannel = polls.parsePollArgs('<#500000000000000001> Tea or coffee? | Tea | Coffee');
+    assert.strictEqual(withChannel.channelId, '500000000000000001');
+    assert.strictEqual(withChannel.question, 'Tea or coffee?');
+    const comma = polls.parsePollArgs('Pizza, Pasta, Salad');
+    assert.deepStrictEqual(comma.options, ['Pasta', 'Salad']);
+    assert.throws(() => polls.validatePoll({ question: 'Only question', options: [] }), /option/i);
+    assert.throws(() => polls.validatePoll({ question: 'One option?', options: ['A'] }), /option/i);
+    assert.throws(() => polls.validatePoll({ question: '', options: ['A', 'B'] }), /question/i);
+    const max = polls.validatePoll({ question: 'Ten options?', options: Array.from({ length: 10 }, (_, i) => `O${i + 1}`) });
+    assert.strictEqual(max.options.length, 10, 'ten options are accepted');
+    assert.throws(() => polls.validatePoll({ question: 'Too many?', options: Array.from({ length: 11 }, (_, i) => `O${i + 1}`) }), /at most/i);
+  });
+
+  await test('v1.9: poll card renders live vote bars and the dropdown votes through the router', async () => {
+    const polls = require('../src/systems/polls');
+    const db = require('../src/utils/db');
+    const { routeInteraction } = require('../src/systems/interactions');
+    const guildId = 'g-v19-poll';
+    const guild = {
+      id: guildId, name: 'Poll Server', ownerId: 'o1',
+      channels: { cache: new Map() }, members: { cache: new Map(), me: { id: 'bot1', permissions: { has: () => true } } },
+      roles: { cache: new Map() },
+    };
+    const poll = db.createPoll(guildId, {
+      question: 'Tea or coffee?', options: ['Tea', 'Coffee'], channelId: 'c-p', messageId: 'm-p', hostId: 'h1',
+    });
+    db.setPollVote(poll.id, 'u1', 0);
+    db.setPollVote(poll.id, 'u2', 0);
+    db.setPollVote(poll.id, 'u3', 1);
+    const active = polls.buildPollCard(poll).toJSON();
+    const activeText = JSON.stringify(active);
+    assert.ok(activeText.includes('Tea or coffee?'));
+    assert.ok(activeText.includes('Tea') && activeText.includes('Coffee'));
+    assert.ok(activeText.includes('pull:vote:' + poll.id), 'the dropdown is bound to the poll id');
+    assert.ok(activeText.includes('Total Votes') && activeText.includes('3\\n'), 'total votes are shown');
+    assert.ok(activeText.includes('67%'), 'the percentage is shown');
+    const selectRow = active.components.find(node => node.type === 1 && node.components?.[0]?.type === 3);
+    assert.ok(selectRow, 'the poll card has a dropdown');
+    assert.strictEqual(selectRow.components[0].options.length, 2);
+    assert.strictEqual(selectRow.components[0].options[0].value, `${poll.id}:0`, 'each option carries its poll id and index');
+    assert.strictEqual(selectRow.components[0].options[1].value, `${poll.id}:1`);
+
+    // Voting through the router: ACK first, then the new tally.
+    const calls = [];
+    const ix = {
+      guild, guildId, channelId: 'c-p',
+      customId: 'pull:vote:' + poll.id,
+      values: [poll.id + ':1'],
+      user: { id: 'u4', username: 'voter' },
+      member: { id: 'u4', user: { id: 'u4', username: 'voter' } },
+      deferred: false, replied: false,
+      isButton: () => false, isAnySelectMenu: () => true, isModalSubmit: () => false, isRepliable: () => true,
+      deferUpdate: async () => { calls.push('deferUpdate'); ix.deferred = true; },
+      editReply: async payload => { calls.push('editReply'); ix.lastPayload = payload; },
+      update: async () => calls.push('update'),
+      reply: async payload => { calls.push('reply'); },
+      followUp: async () => calls.push('followUp'),
+    };
+    await routeInteraction(ix);
+    assert.strictEqual(calls[0], 'deferUpdate', 'the vote interaction is acknowledged first');
+    assert.strictEqual(db.getPollVote(poll.id, 'u4').option_index, 1, 'the vote is saved');
+    assert.ok(JSON.stringify(ix.lastPayload).includes('4\\n'), 'the card shows the updated total');
+    assert.ok(JSON.stringify(ix.lastPayload).includes('Your vote for'));
+
+    // A closed poll refuses votes ephemerally.
+    db.updatePoll(poll.id, { status: 'closed', closed_at: Date.now() });
+    const closedCalls = [];
+    const closedIx = {
+      guild, guildId, channelId: 'c-p',
+      customId: 'pull:vote:' + poll.id,
+      values: [poll.id + ':0'],
+      user: { id: 'u5', username: 'late' }, member: { id: 'u5' },
+      deferred: false, replied: false,
+      isButton: () => false, isAnySelectMenu: () => true, isModalSubmit: () => false, isRepliable: () => true,
+      deferUpdate: async () => { closedCalls.push('deferUpdate'); closedIx.deferred = true; },
+      editReply: async payload => { closedIx.lastPayload = payload; closedCalls.push('editReply'); },
+      update: async () => closedCalls.push('update'),
+      reply: async payload => { closedCalls.push('reply'); closedIx.lastPayload = payload; },
+      followUp: async () => closedCalls.push('followUp'),
+    };
+    await routeInteraction(closedIx);
+    assert.strictEqual(db.getPollVote(poll.id, 'u5'), null, 'closed polls accept no votes');
+    assert.ok(JSON.stringify(closedIx.lastPayload).includes('closed'));
+  });
+
+  await test('v1.9: .pull command creates a poll, lists and closes it', async () => {
+    const commands = require('../src/systems/commands');
+    const db = require('../src/utils/db');
+    const pollChannel = {
+      id: 'c-cmd-poll',
+      isTextBased: () => true,
+      permissionsFor: () => ({ has: () => true }),
+      send: async () => ({ id: 'msg-cmd-poll', edit: async () => ({}) }),
+      messages: { fetch: async () => ({ edit: async () => ({}) }) },
+    };
+    const guild = {
+      id: 'g-v19-cmd-poll', name: 'Cmd Poll Server', ownerId: 'o1',
+      channels: { cache: new Map([['c-cmd-poll', pollChannel]]), fetch: async () => pollChannel },
+      members: { cache: new Map(), me: { id: 'bot1', permissions: { has: () => true, toArray: () => [] } } },
+      roles: { cache: new Map() },
+    };
+    const replies = [];
+    const ctx = {
+      client: { user: { id: 'bot1', username: 'DockeDock' }, guilds: { cache: new Map() } },
+      guild,
+      member: { id: 'm1', user: { id: 'm1', username: 'tester' }, permissions: { has: () => true, toArray: () => [] } },
+      channel: pollChannel,
+      author: { id: 'm1' }, prefix: '.', command: commands.getCommand('pull'),
+      rawArgs: '', args: [], isOwner: false,
+      reply: async card => { replies.push(card); return { id: 'r1' }; },
+    };
+    const pull = commands.getCommand('pull');
+    await pull.execute({ ...ctx, rawArgs: '', args: [] });
+    assert.ok(JSON.stringify(replies[0].toJSON()).includes('pull create'), 'no-argument usage card');
+
+    await pull.execute({ ...ctx, rawArgs: 'create Favourite colour? | Blue | Green | Red', args: ['create', 'Favourite', 'colour?'] });
+    const created = db.listPolls('g-v19-cmd-poll', 'open')[0];
+    assert.ok(created, 'the poll is stored');
+    assert.strictEqual(created.question, 'Favourite colour?');
+    assert.deepStrictEqual(created.options, ['Blue', 'Green', 'Red']);
+    assert.ok(JSON.stringify(replies[1].toJSON()).includes('Docke Created Poll'));
+    db.setPollVote(created.id, 'u1', 2);
+
+    replies.length = 0;
+    await pull.execute({ ...ctx, rawArgs: 'list', args: ['list'] });
+    assert.ok(JSON.stringify(replies[0].toJSON()).includes('Favourite colour?'), 'list shows the poll');
+    assert.ok(JSON.stringify(replies[0].toJSON()).includes('leading'), 'list shows the leading option');
+
+    replies.length = 0;
+    await pull.execute({ ...ctx, rawArgs: `results ${created.id}`, args: ['results', String(created.id)] });
+    assert.ok(JSON.stringify(replies[0].toJSON()).includes('1 vote'), 'results show the tally');
+
+    replies.length = 0;
+    await pull.execute({ ...ctx, rawArgs: `close ${created.id}`, args: ['close', String(created.id)] });
+    assert.strictEqual(db.getPoll(created.id).status, 'closed', 'the poll is closed');
+    assert.ok(JSON.stringify(replies[0].toJSON()).includes('Docke Poll Closed'));
+    await assert.rejects(() => pull.execute({ ...ctx, rawArgs: `close ${created.id}`, args: ['close', String(created.id)] }), /already closed/i);
+  });
+
+  await test('v1.9: reminders are created, listed, cancelled and delivered when due', async () => {
+    const reminders = require('../src/systems/reminders');
+    const db = require('../src/utils/db');
+    const guildId = 'g-v19-rem';
+    const sent = [];
+    const channel = { id: 'c-rem', send: async payload => { sent.push(payload); return { id: 'm' }; }, messages: { fetch: async () => null } };
+    const guild = {
+      id: guildId, name: 'Rem Server', ownerId: 'o1',
+      channels: { cache: new Map([['c-rem', channel]]), fetch: async () => channel },
+      members: { cache: new Map() }, roles: { cache: new Map() },
+    };
+    const client = { guilds: { cache: new Map([[guildId, guild]]) }, users: { cache: new Map() } };
+    const ctx = {
+      guild, member: { id: 'u-rem', user: { id: 'u-rem', username: 'rem' } }, channel,
+      prefix: '.', reply: async () => ({ id: 'x' }),
+    };
+
+    assert.throws(() => reminders.parseRemindArgs('10m'), /what/i);
+    assert.throws(() => reminders.parseRemindArgs('nonsense text'), /duration/i);
+    const parsed = reminders.parseRemindArgs('10m Check the tickets');
+    assert.strictEqual(parsed.seconds, 600);
+    assert.strictEqual(parsed.text, 'Check the tickets');
+
+    const reminder = await reminders.createReminderFromCommand(ctx, parsed);
+    assert.ok(reminder && reminder.id);
+    assert.strictEqual(reminder.status, 'pending');
+    assert.strictEqual((await reminders.listUserReminders(ctx)).length, 1);
+    assert.strictEqual(await reminders.cancelUserReminder(ctx, reminder.id), true);
+    assert.strictEqual((await reminders.listUserReminders(ctx)).length, 0);
+
+    // A due reminder is delivered with a ping and marked sent.
+    const due = db.createReminder(guildId, { channelId: 'c-rem', userId: 'u-rem', text: 'Due now', remindAt: Date.now() - 500 });
+    const handled = await reminders.processDueReminders(client);
+    assert.ok(handled.some(entry => entry.reminder.id === due.id && entry.delivered), 'the due reminder is delivered');
+    assert.strictEqual(sent.length, 1, 'one reminder message is posted');
+    const payload = JSON.stringify(sent[0]);
+    assert.ok(payload.includes('Docke Reminder'));
+    assert.ok(payload.includes('Due now'));
+    assert.ok(payload.includes('u-rem'), 'the reminder mentions its owner');
+    assert.strictEqual(db.getReminder(due.id).status, 'sent');
+
+    // A pending reminder in the future is left alone.
+    const future = db.createReminder(guildId, { channelId: 'c-rem', userId: 'u-rem', text: 'Later', remindAt: Date.now() + 60_000 });
+    const handled2 = await reminders.processDueReminders(client);
+    assert.ok(!handled2.some(entry => entry.reminder.id === future.id));
+    assert.strictEqual(db.getReminder(future.id).status, 'pending');
+    db.updateReminder(future.id, { status: 'cancelled' });
+  });
+
+  await test('v1.9: snipe records deleted messages and requires Manage Messages', async () => {
+    const snipe = require('../src/systems/snipe');
+    const commands = require('../src/systems/commands');
+    const { PermissionFlagsBits } = require('discord.js');
+    snipe.resetSnipe();
+    const now = Date.now();
+    assert.strictEqual(
+      snipe.recordDeletedMessage({ id: '1', channelId: 'c-snipe', content: 'secret stuff', author: { id: 'u1', username: 'leo' }, createdTimestamp: now - 2000 }),
+      true,
+    );
+    assert.strictEqual(
+      snipe.recordDeletedMessage({ id: '2', channelId: 'c-snipe', content: 'bot text', author: { id: 'b1', username: 'bot', bot: true } }),
+      false,
+      'bot messages are ignored',
+    );
+    assert.strictEqual(
+      snipe.recordDeletedMessage({ id: '3', channelId: 'c-snipe', content: '', author: { id: 'u2', username: 'empty' } }),
+      false,
+      'empty content is ignored',
+    );
+    for (let i = 0; i < 7; i += 1) {
+      snipe.recordDeletedMessage({ id: String(10 + i), channelId: 'c-snipe', content: `msg ${i}`, author: { id: 'u1', username: 'leo' }, createdTimestamp: now - 1000 });
+    }
+    const all = snipe.listDeletedMessages('c-snipe', 10);
+    assert.strictEqual(all.length, snipe.MAX_PER_CHANNEL, 'the buffer is capped');
+    assert.strictEqual(all[0].content, 'msg 6', 'newest first');
+    const old = snipe.listDeletedMessages('c-other', 1);
+    assert.deepStrictEqual(old, []);
+
+    const guild = { id: 'g-snipe', name: 'Snipe', ownerId: 'o1', roles: { cache: new Map() }, channels: { cache: new Map() }, members: { me: { id: 'bot1', permissions: { has: () => true } } } };
+    const replies = [];
+    const mkCtx = perms => ({
+      client: { user: { id: 'bot1' } }, guild,
+      member: { id: 'm1', user: { id: 'm1', username: 'mod' }, permissions: { has: perms } },
+      channel: { id: 'c-snipe' }, prefix: '.', command: commands.getCommand('snipe'),
+      rawArgs: '', args: [], isOwner: false, reply: async card => { replies.push(card); return { id: 'x' }; },
+    });
+    const cmd = commands.getCommand('snipe');
+    await assert.rejects(() => cmd.execute(mkCtx(() => false)), /Manage Messages/, 'members without Manage Messages are refused');
+    await cmd.execute(mkCtx(flag => flag === PermissionFlagsBits.ManageMessages));
+    const text = JSON.stringify(replies[0].toJSON());
+    assert.ok(text.includes('Docke Snipe'));
+    assert.ok(text.includes('msg 6'), 'the latest deleted message is shown');
+    assert.ok(text.includes('leo'));
+  });
+
+  await test('v1.9: welcome command configures and posts join welcome messages', async () => {
+    const commands = require('../src/systems/commands');
+    const welcome = require('../src/systems/welcome');
+    const settings = require('../src/systems/settings');
+    const guildId = 'g-v19-welcome';
+    const posted = [];
+    const welcomeChannel = {
+      id: 'c-welcome',
+      isTextBased: () => true,
+      permissionsFor: () => ({ has: () => true }),
+      send: async payload => { posted.push(payload); return { id: 'w1' }; },
+    };
+    const guild = {
+      id: guildId, name: 'Welcome Server', ownerId: 'o1', memberCount: 120,
+      channels: { cache: new Map([['c-welcome', welcomeChannel]]), fetch: async () => welcomeChannel },
+      members: { cache: new Map(), me: { id: 'bot1', permissions: { has: () => true, toArray: () => [] } } },
+      roles: { cache: new Map() },
+    };
+    const replies = [];
+    const mkCtx = rawArgs => ({
+      client: { user: { id: 'bot1' }, guilds: { cache: new Map() } }, guild,
+      member: { id: 'm1', user: { id: 'm1', username: 'admin' }, permissions: { has: () => true, toArray: () => [] } },
+      channel: welcomeChannel, prefix: '.', command: commands.getCommand('welcome'),
+      rawArgs, args: rawArgs ? rawArgs.split(/\s+/) : [], isOwner: false,
+      reply: async card => { replies.push(card); return { id: 'r' }; },
+    });
+    const cmd = commands.getCommand('welcome');
+    await cmd.execute(mkCtx(''));
+    assert.ok(JSON.stringify(replies[0].toJSON()).includes('Not configured'));
+
+    replies.length = 0;
+    await cmd.execute(mkCtx('#c-welcome Hello {user}, welcome to {server}! You are member #{count}.'));
+    assert.strictEqual(settings.getWelcomeChannelId(guildId), 'c-welcome');
+    assert.ok(settings.getWelcomeMessage(guildId).includes('{user}'));
+    assert.ok(JSON.stringify(replies[0].toJSON()).includes('Docke Updated Welcome'));
+
+    await cmd.execute(mkCtx('test'));
+    assert.strictEqual(posted.length, 1, 'the test welcome is posted');
+    const postedText = JSON.stringify(posted[0]);
+    assert.ok(postedText.includes('Docke Welcome'));
+    assert.ok(postedText.includes('Welcome Server'));
+    assert.ok(postedText.includes('120'), 'member count placeholder is rendered');
+    assert.ok(postedText.includes('<@m1>'), 'user placeholder renders a mention');
+
+    const member = { id: 'new1', guild, user: { id: 'new1', username: 'newbie', bot: false } };
+    const ok = await welcome.sendWelcomeMessage(member);
+    assert.strictEqual(ok, true, 'joining member triggers the welcome');
+    assert.strictEqual(posted.length, 2);
+    assert.ok(JSON.stringify(posted[1]).includes('<@new1>'), 'the new member is mentioned');
+    assert.strictEqual(await welcome.sendWelcomeMessage({ id: 'b2', guild, user: { id: 'b2', bot: true } }), false, 'bots are never welcomed');
+
+    await cmd.execute(mkCtx('off'));
+    assert.strictEqual(settings.getWelcomeChannelId(guildId), null);
+    assert.strictEqual(await welcome.sendWelcomeMessage(member), false, 'disabled welcome posts nothing');
+    assert.ok(welcome.renderWelcomeText('Hi {name} in {server}', { username: 'Zed', serverName: 'Guild' }).includes('Hi Zed in Guild'));
+  });
+
+  await test('v1.9: .say panel gains a channel picker that retargets the owner message', async () => {
+    const say = require('../src/systems/say');
+    const { PermissionFlagsBits } = require('discord.js');
+    const panel = say.buildSayPanel('500000000000000001', { id: 'g1', name: 'Guild' }).toJSON();
+    const text = JSON.stringify(panel);
+    assert.ok(text.includes('say:channel:500000000000000001'), 'the panel has the channel picker');
+    const selectRows = panel.components.filter(node => node.type === 1 && node.components?.[0]?.type === 8);
+    assert.strictEqual(selectRows.length, 1, 'exactly one channel select is rendered');
+    assert.strictEqual(selectRows[0].components[0].custom_id, 'say:channel:500000000000000001');
+    assert.deepStrictEqual(selectRows[0].components[0].channel_types, [0, 5], 'only text and announcement channels');
+    assert.deepStrictEqual(selectRows[0].components[0].default_values, [{ id: '500000000000000001', type: 'channel' }]);
+    assert.ok(text.includes('say:open:500000000000000001'), 'the write button still carries the channel');
+
+    // Choosing another channel redraws the panel for it.
+    const otherChannel = { id: '500000000000000002', isTextBased: () => true, name: 'announcements' };
+    const guild = {
+      id: 'g1', name: 'Guild',
+      channels: { cache: new Map([['500000000000000002', otherChannel]]), fetch: async () => otherChannel },
+    };
+    const updates = [];
+    const ix = {
+      guild, guildId: 'g1', channelId: 'c1',
+      customId: 'say:channel:500000000000000001',
+      values: ['500000000000000002'],
+      user: { id: 'a1' },
+      member: { id: 'a1', permissions: { has: flag => flag === PermissionFlagsBits.Administrator } },
+      memberPermissions: { has: flag => flag === PermissionFlagsBits.Administrator },
+      deferred: false, replied: false,
+      isFromMessage: () => true,
+      update: async payload => { updates.push(payload); ix.replied = true; },
+      editReply: async payload => { updates.push(payload); },
+      reply: async payload => { updates.push(payload); },
+      followUp: async payload => { updates.push(payload); },
+    };
+    await say._internal.handleSayChannelSelect(ix, { action: 'channel', rest: ['500000000000000001'] });
+    assert.ok(updates.length >= 1, 'the panel is redrawn');
+    const redrawn = JSON.stringify(updates[0]);
+    assert.ok(redrawn.includes('say:open:500000000000000002'), 'the write button now targets the chosen channel');
+    assert.ok(redrawn.includes('say:channel:500000000000000002'), 'the picker default is the chosen channel');
+    assert.ok(redrawn.includes('500000000000000002'));
+    // Non-admins cannot change the channel.
+    const bad = { ...ix, memberPermissions: { has: () => false }, member: { id: 'u', permissions: { has: () => false } }, update: async () => { throw new Error('must not update'); } };
+    await assert.rejects(() => say._internal.handleSayChannelSelect(bad, {}), /Administrator/);
   });
 
   // ------------------------------------------------------------- done

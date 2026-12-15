@@ -29,6 +29,8 @@ const {
   TextInputBuilder,
   TextInputStyle,
   PermissionFlagsBits,
+  ChannelType,
+  ChannelSelectMenuBuilder,
 } = require('discord.js');
 const { createLogger } = require('../utils/logger');
 const { UserError } = require('../utils/errors');
@@ -130,24 +132,28 @@ function buildSayModal(channelId, options = {}) {
  * The title carries only the Docke emoji (ui.card); the icons live in the
  * description blocks.
  */
-function buildSayPanel(channelId, guild) {
+function buildSayPanel(channelId, guild, notice) {
   const gid = guild?.id || null;
   const megaphone = icon('megaphone', gid);
   const gear = icon('gear', gid);
   return card({
     type: 'info',
     title: 'Docke Say',
-    body: `> ${megaphone ? `${megaphone} ` : ''}Write a message that will be sent on behalf of **${escapeText(guild?.name || 'this server', 100)}'s** owner.`,
+    body: notice
+      ? `> ${escapeText(notice, 200)}`
+      : `> ${megaphone ? `${megaphone} ` : ''}Write a message that will be sent on behalf of **${escapeText(guild?.name || 'this server', 100)}'s** owner.`,
     blocks: [
       kvLines([
         ['Title', 'The message title'],
         ['Description', 'The message body'],
         ['Who can use it', 'Administrators only'],
-        ['Channel', channelId ? `<#${channelId}>` : 'This channel'],
+        ['Channel', channelId ? `<#${channelId}>` : 'This channel (change it with the dropdown)'],
       ]),
       `${gear ? `${gear} ` : ''}The **Write Owner Message** button opens a window with two textboxes.`,
     ],
     rows: [
+      // v1.9: the administrator can pick any text channel for the message.
+      actionRow(buildSayChannelPicker(channelId)),
       actionRow(
         button({
           id: `say:open:${channelId || 'current'}`,
@@ -157,6 +163,24 @@ function buildSayPanel(channelId, guild) {
     ],
     timestamp: true,
   });
+}
+
+/**
+ * v1.9: the channel picker shown on the `.say` panel. Discord's own channel
+ * select lists every text/announcement channel; the administrator can change
+ * the destination without re-running the command.
+ */
+function buildSayChannelPicker(channelId) {
+  const picker = new ChannelSelectMenuBuilder()
+    .setCustomId(`say:channel:${channelId || 'current'}`)
+    .setPlaceholder('Choose the destination channel')
+    .setChannelTypes([ChannelType.GuildText, ChannelType.GuildAnnouncement])
+    .setMinValues(1)
+    .setMaxValues(1);
+  if (channelId && channelId !== 'current' && /^\d+$/.test(channelId)) {
+    picker.setDefaultChannels([channelId]);
+  }
+  return picker;
 }
 
 /**
@@ -290,7 +314,9 @@ async function handleSayOpen(interaction, parts = {}) {
 
 /** Modal submit: ACK first, then post the owner message. */
 async function handleSayModal(interaction, parts = {}) {
-  const channelId = Array.isArray(parts.rest) && parts.rest[0] ? parts.rest[0] : 'current';
+  let channelId = Array.isArray(parts.rest) && parts.rest[0] ? parts.rest[0] : 'current';
+  // v1.9: the panel may have been opened for another channel via the picker.
+  if (!channelId || channelId === 'current') channelId = interaction.channelId || 'current';
 
   if (!isAdministratorInteraction(interaction)) {
     await replyEphemeral(interaction, card({
@@ -442,8 +468,37 @@ async function deliverResult(interaction, builtCard, acknowledged) {
   return replyEphemeral(interaction, builtCard);
 }
 
+/**
+ * v1.9: channel picker on the `.say` panel. The chosen channel is written into
+ * the redrawn panel (the custom ids carry it), so the **Write Owner Message**
+ * button opens the modal for that channel.
+ */
+async function handleSayChannelSelect(interaction, parts = {}) {
+  if (!isAdministratorInteraction(interaction)) {
+    throw new UserError('You need the **Administrator** permission to use `.say`.', { title: 'Docke Error' });
+  }
+  const chosen = interaction.values?.[0] || null;
+  const guild = interaction.guild || null;
+  if (!chosen) throw new UserError('Pick a channel from the list.');
+  let channel = guild?.channels?.cache?.get?.(chosen) || null;
+  if (!channel && typeof guild?.channels?.fetch === 'function') {
+    try {
+      channel = await guild.channels.fetch(chosen);
+    } catch {
+      channel = null;
+    }
+  }
+  if (!channel) throw new UserError('That channel could not be found in this server.');
+  if (typeof channel.isTextBased === 'function' && !channel.isTextBased()) {
+    throw new UserError('Pick a regular text channel for owner messages.');
+  }
+  await updateCard(interaction, buildSayPanel(channel.id, guild, `Channel set to <#${channel.id}>. Press **Write Owner Message** to continue.`));
+  void parts;
+}
+
 registerNamespace('say', {
   button: (interaction, parts) => handleSayOpen(interaction, parts),
+  select: (interaction, parts) => handleSayChannelSelect(interaction, parts),
   modal: (interaction, parts) => handleSayModal(interaction, parts),
 });
 
@@ -455,11 +510,13 @@ module.exports = {
   sanitizeOwnerText,
   buildSayModal,
   buildSayPanel,
+  buildSayChannelPicker,
   buildOwnerMessageCard,
   postOwnerMessage,
   _internal: {
     handleSayOpen,
     handleSayModal,
+    handleSayChannelSelect,
     resolveOwner,
     resolveTargetChannel,
   },
