@@ -116,8 +116,11 @@ async function handleAutomode(message, client) {
 module.exports = {
   name: 'messageCreate',
   once: false,
-  async execute(message, client) {
+  async execute(message, maybeClient) {
     try {
+      // discord.js v14 passes only the message to messageCreate listeners; the
+      // second argument is not provided. Always use message.client.
+      const client = maybeClient || message?.client || null;
       if (!message.guild || message.author?.bot || message.webhookId) return;
       if (message.system) return;
 

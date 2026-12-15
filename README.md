@@ -4,9 +4,10 @@ DockeDock is a prefix-command Discord system bot for a Deobfuscation community: 
 
 - **Prefix commands only**: default prefix `.` (configurable with `PREFIX`).
 - **Components V2 only**: every bot response is a V2 container with text displays, buttons and select menus. No classic embeds, no content messages.
-- **Branding**: one unified accent color for every card, the Docke yellow `#FFD427`. The single custom Docke emoji appears only at the start of card titles, exactly once, and is omitted automatically if no emoji is available. Footer: `DockeDock System • Docke v1.0`.
+- **Branding**: one unified accent color for every card, the Docke yellow `#FFD427`. The single custom Docke emoji appears only at the start of card titles, exactly once, and is omitted automatically if no emoji is available. Footer: `DockeDock System • Docke v1.1`.
 - **Automatic Docke emoji**: on startup the bot looks for a `Docke` emoji. If none exists it uploads `assets/docke-emoji.png` as an **application emoji** (available in every server the bot is in). If application emojis are unavailable it uploads it into each server where it has **Manage Expressions** (including servers it joins later). No manual emoji upload is needed.
-- **Presence**: while idle the bot rotates a custom status between **`Docke Working In Your Job`** and **`Docke Run In: <server count>`**. While a command or cleanup runs it shows thinking states (`Docke Think..`, `Docke Processing..`, `Docke Working..`, `Docke Analyzing..`, `Docke Almost Done..`), always visible for at least 2.5 seconds so even fast commands feel alive. Updates respect Discord's 5-presence-updates-per-minute gateway limit.
+- **Presence**: the bot status only rotates between **`Docke Working In Your Job`** and **`Docke Run In: <server count>`**. Thinking feedback is never written to the bot status (it would flicker with many servers/commands and hit Discord's presence rate limit).
+- **Thinking card**: when a command starts, the bot replies with a temporary **`Docke Think..`** card and then **edits that same message** with the result (or the error card), so every command leaves exactly one message behind.
 - **Persistence**: SQLite at `/data/dockedock.sqlite` on Railway (automatically falls back to `./data/dockedock.sqlite` locally).
 - **Reliability**: every destructive action re-checks permissions and role hierarchy, never reports fake success, and reports real results.
 
@@ -169,11 +170,15 @@ SQLite tables: `settings` (per-guild configuration), `warnings`, `trusted_bots`,
 npm test
 ```
 
-Runs offline checks for parsing, Components V2 limits, the unified card accent color, title emoji behavior, the automatic application/guild emoji upload, presence rotation and thinking states, invite validation, SQLite persistence, NSFW thresholds and URL safety, cleanup protection and deletion logic, command loading and role hierarchy rules.
+Runs offline checks for parsing, Components V2 limits, the unified card accent color, title emoji behavior, the automatic application/guild emoji upload, presence rotation and the in-card thinking flow, invite validation, SQLite persistence, NSFW thresholds and URL safety, cleanup protection and deletion logic, command loading and role hierarchy rules.
 
 ## Version
 
-**Docke v1.0** — released on GitHub as the `v1.0` tag/release.
+**Docke v1.1** — released on GitHub as the `v1.1` tag/release.
+
+### v1.1 changes
+- Fixed commands that crashed when discord.js emitted `messageCreate` without a `client` argument (`.call`, `.avatar`, `.banner`, `.infouser`, `.infoserver`, `.botinfo`, `.ping`, `.uptime`, `.antiraid allow`, `.steal` by name, invite validation). The client is now always resolved from `message.client`.
+- `Docke Think..` moved out of the bot status into the command's card: the card is edited with the final result or error.
 
 ## License
 

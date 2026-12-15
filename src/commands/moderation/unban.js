@@ -5,7 +5,6 @@ const { extractUserTarget } = require('../../utils/parse');
 const { UserError, friendlyDiscordError } = require('../../utils/errors');
 const { card, escapeText, kvLines } = require('../../utils/ui');
 const { logEvent, kvBlock, userLine } = require('../../systems/modlog');
-const { beginThinking } = require('../../systems/presence');
 
 module.exports = {
   name: 'unban',
@@ -43,43 +42,38 @@ module.exports = {
     }
 
     const cleanReason = reason ? escapeText(reason, 400) : 'No reason provided';
-    const release = beginThinking('unban');
     try {
-      try {
-        await guild.members.unban(id, `${reason || 'No reason provided'} | by ${member.user.username} (${member.id})`);
-      } catch (error) {
-        throw new UserError(`The unban did not complete: ${friendlyDiscordError(error)}`);
-      }
+      await guild.members.unban(id, `${reason || 'No reason provided'} | by ${member.user.username} (${member.id})`);
+    } catch (error) {
+      throw new UserError(`The unban did not complete: ${friendlyDiscordError(error)}`);
+    }
 
-      const targetUser = ban.user || { id, username: 'Unknown User' };
-      await logEvent(guild, {
-        type: 'info',
-        title: 'Member Unbanned',
+    const targetUser = ban.user || { id, username: 'Unknown User' };
+    await logEvent(guild, {
+      type: 'info',
+      title: 'Member Unbanned',
+      blocks: [
+        kvBlock([
+          ['Target', userLine(targetUser)],
+          ['Moderator', userLine(member.user)],
+          ['Reason', cleanReason],
+        ]),
+      ],
+    });
+
+    await ctx.reply(
+      card({
+        type: 'success',
+        title: 'Docke Finished',
+        body: '> The ban was removed. The user can join again with a valid invite.',
         blocks: [
-          kvBlock([
-            ['Target', userLine(targetUser)],
-            ['Moderator', userLine(member.user)],
+          kvLines([
+            ['User', `${escapeText(targetUser.username || 'Unknown User', 64)} (${id})`],
             ['Reason', cleanReason],
           ]),
         ],
-      });
-
-      await ctx.reply(
-        card({
-          type: 'success',
-          title: 'Docke Finished',
-          body: '> The ban was removed. The user can join again with a valid invite.',
-          blocks: [
-            kvLines([
-              ['User', `${escapeText(targetUser.username || 'Unknown User', 64)} (${id})`],
-              ['Reason', cleanReason],
-            ]),
-          ],
-          timestamp: true,
-        }),
-      );
-    } finally {
-      release();
-    }
+        timestamp: true,
+      }),
+    );
   },
 };

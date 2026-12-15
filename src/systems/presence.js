@@ -3,17 +3,16 @@
 /**
  * DockeDock presence system.
  *
- * Idle (always rotating):
- *   "Docke Working In Your Job"  ->  "Docke Run In: <server count>"  ->  ...
+ * The bot's status only ever rotates between two idle texts:
+ *   "Docke Working In Your Job"  ->  "Docke Run In: <server count>"
  *
- * While a command or cleanup runs, presence switches to thinking states
- * ("Docke Think..", "Docke Processing..", ...) so users see the bot working,
- * then returns to the idle rotation when the last operation finishes.
+ * Thinking text ("Docke Think..") is NOT shown in the bot status: with many
+ * servers and frequent commands the status would flicker and hit Discord's
+ * presence rate limit. Thinking feedback is shown in the command's card
+ * instead (see systems/commands.js) and the card is edited with the result.
  *
  * Discord allows 5 gateway presence updates per 60 seconds. Updates go through
- * a sliding-window limiter; if the window is full the newest text is deferred
- * until a slot opens. Thinking text is kept visible for at least
- * THINK_MIN_VISIBLE_MS so fast commands still show "Docke Think..".
+ * a sliding-window limiter; if the window is full the newest text is deferred.
  */
 
 const { ActivityType } = require('discord.js');
@@ -21,38 +20,24 @@ const { createLogger } = require('../utils/logger');
 
 const log = createLogger('Presence');
 
-const THINKING_STATES = [
-  'Docke Think..',
-  'Docke Processing..',
-  'Docke Working..',
-  'Docke Analyzing..',
-  'Docke Almost Done..',
-];
-
 const IDLE_WORKING_TEXT = 'Docke Working In Your Job';
 const IDLE_SERVERS_PREFIX = 'Docke Run In: ';
 const CUSTOM_STATUS_NAME = 'Custom Status';
 
-// Idle phases: "Working In Your Job" is shown briefly, then the server count.
+// Idle phases: "Working In Your Job" briefly, then the server count for a while.
 const IDLE_WORKING_MS = 8 * 1000;
 const IDLE_SERVERS_MS = 22 * 1000;
-const THINK_CYCLE_MS = 20 * 1000; // cycle thinking states slowly
-const THINK_MIN_VISIBLE_MS = 2500; // always show "Docke Think.." at least this long
 const RATE_WINDOW_MS = 60 * 1000;
 const RATE_MAX_UPDATES = 5;
 
 let clientRef = null;
-let activeOperations = 0;
-let cycleTimer = null;
 let idleTimer = null;
-let stateIndex = 0;
 let idleIndex = 0;
 
 // Rate limiting / scheduling state
 let sentTimestamps = [];
 let pendingText = null;
 let pendingTimer = null;
-let thinkingSince = 0;
 let lastSentText = null;
 
 function serverCount() {
@@ -128,58 +113,6 @@ function setClient(client) {
   clientRef = client;
 }
 
-// ------------------------------------------------------------ thinking cycle
-
-function startCycling() {
-  if (cycleTimer) return;
-  cycleTimer = setInterval(() => {
-    if (activeOperations <= 0) return;
-    stateIndex = (stateIndex + 1) % THINKING_STATES.length;
-    applyCustomStatus(THINKING_STATES[stateIndex]);
-  }, THINK_CYCLE_MS);
-  if (typeof cycleTimer.unref === 'function') cycleTimer.unref();
-}
-
-function stopCycling() {
-  if (!cycleTimer) return;
-  clearInterval(cycleTimer);
-  cycleTimer = null;
-}
-
-/** Begin a thinking operation. Returns a release function (idempotent). */
-function beginThinking(label = '') {
-  const wasIdle = activeOperations === 0;
-  activeOperations += 1;
-  stopIdleRotation();
-  if (wasIdle) {
-    stateIndex = 0;
-    thinkingSince = Date.now();
-    applyCustomStatus(THINKING_STATES[0]);
-  }
-  startCycling();
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    activeOperations = Math.max(0, activeOperations - 1);
-    if (activeOperations === 0) {
-      stopCycling();
-      // Keep "Docke Think.." on screen briefly even for instant commands.
-      const elapsed = Date.now() - thinkingSince;
-      const wait = Math.max(0, THINK_MIN_VISIBLE_MS - elapsed);
-      if (wait > 0) {
-        const timer = setTimeout(() => {
-          if (activeOperations === 0) restoreIdlePresence();
-        }, wait);
-        if (typeof timer.unref === 'function') timer.unref();
-      } else {
-        restoreIdlePresence();
-      }
-    }
-    void label;
-  };
-}
-
 // ------------------------------------------------------------ idle rotation
 
 function scheduleIdle() {
@@ -190,17 +123,11 @@ function scheduleIdle() {
   const delay = idleIndex % 2 === 0 ? IDLE_WORKING_MS : IDLE_SERVERS_MS;
   idleTimer = setTimeout(() => {
     idleTimer = null;
-    if (activeOperations > 0) return;
     idleIndex = (idleIndex + 1) % 2;
     applyCustomStatus(idleText());
     scheduleIdle();
   }, delay);
   if (typeof idleTimer.unref === 'function') idleTimer.unref();
-}
-
-function startIdleRotation() {
-  if (idleTimer) return;
-  scheduleIdle();
 }
 
 function stopIdleRotation() {
@@ -217,14 +144,12 @@ function restoreIdlePresence() {
 /** Start the idle rotation from the "Docke Working In Your Job" phase. */
 function resetIdlePhase() {
   idleIndex = 0;
-  if (idleTimer) {
-    clearTimeout(idleTimer);
-    idleTimer = null;
-  }
+  stopIdleRotation();
 }
 
-function getActiveCount() {
-  return activeOperations;
+/** Re-apply the current idle text (used when the server count changes). */
+function refreshIdlePresence() {
+  applyCustomStatus(idleText());
 }
 
 function getCurrentIdleText() {
@@ -232,30 +157,24 @@ function getCurrentIdleText() {
 }
 
 module.exports = {
-  THINKING_STATES,
   IDLE_WORKING_TEXT,
   IDLE_SERVERS_PREFIX,
   CUSTOM_STATUS_NAME,
   IDLE_WORKING_MS,
   IDLE_SERVERS_MS,
-  THINK_CYCLE_MS,
-  THINK_MIN_VISIBLE_MS,
   RATE_WINDOW_MS,
   RATE_MAX_UPDATES,
   setClient,
-  beginThinking,
   restoreIdlePresence,
+  refreshIdlePresence,
   resetIdlePhase,
-  getActiveCount,
   idleText,
+  getCurrentIdleText,
   _internal: {
     sendPresence,
     applyCustomStatus,
     flushPresence,
-    startIdleRotation,
     stopIdleRotation,
-    startCycling,
-    stopCycling,
     windowWait,
     setSentTimestamps(list) {
       sentTimestamps = Array.isArray(list) ? [...list] : [];
@@ -264,18 +183,14 @@ module.exports = {
       return [...sentTimestamps];
     },
     reset() {
-      activeOperations = 0;
-      stateIndex = 0;
       idleIndex = 0;
-      thinkingSince = 0;
-      lastSentText = null;
       sentTimestamps = [];
       pendingText = null;
+      lastSentText = null;
       if (pendingTimer) {
         clearTimeout(pendingTimer);
         pendingTimer = null;
       }
-      stopCycling();
       stopIdleRotation();
     },
     setIdleIndex(value) {

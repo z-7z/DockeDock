@@ -548,7 +548,7 @@ async function main() {
     const json = ui.card({ type: 'info', title: 'Docke Help', body: 'Body', timestamp: true }).toJSON();
     const text = JSON.stringify(json);
     assert.ok(text.includes('DockeDock System'), 'footer brand missing');
-    assert.ok(text.includes('Docke v1.0'), 'version label missing from footer');
+    assert.ok(text.includes('Docke v1.1'), 'version label missing from footer');
     const titleNode = json.components[0];
     const title = titleNode.content || titleNode.components?.[0]?.content || '';
     assert.ok(title.startsWith('## '), 'title must be a heading');
@@ -596,28 +596,183 @@ async function main() {
     presence._internal.reset();
   });
 
-  await test('presence shows "Docke Think.." while a command runs and returns to idle after', async () => {
+  await test('presence rotation never uses thinking text in the bot status', async () => {
     const presence = require('../src/systems/presence');
     presence._internal.reset();
     const states = [];
     const client = {
       user: { setPresence: data => states.push(data.activities[0].state) },
-      guilds: { cache: new Map() },
+      guilds: { cache: new Map([['a', {}]]) },
     };
     presence.setClient(client);
     presence._internal.setIdleIndex(0);
-    const release = presence.beginThinking('test');
-    assert.strictEqual(states[0], 'Docke Think..');
-    assert.strictEqual(presence.getActiveCount(), 1);
-    // Two concurrent operations only release the idle presence once.
-    const release2 = presence.beginThinking('test2');
-    release();
-    assert.strictEqual(presence.getActiveCount(), 1);
-    release2();
-    assert.strictEqual(presence.getActiveCount(), 0);
-    await new Promise(resolve => setTimeout(resolve, presence.THINK_MIN_VISIBLE_MS + 100));
-    assert.ok(states.includes('Docke Working In Your Job'), 'idle presence must return after thinking');
+    presence.restoreIdlePresence();
+    presence._internal.setIdleIndex(1);
+    presence.refreshIdlePresence();
+    assert.deepStrictEqual(states, ['Docke Working In Your Job', 'Docke Run In: 1']);
+    assert.ok(!states.some(state => /Think/i.test(state)), 'thinking text must not be sent to the bot status');
+    assert.strictEqual(presence.beginThinking, undefined, 'beginThinking was removed from the presence system');
     presence._internal.reset();
+  });
+
+  await test('thinking card is temporary and shows Docke Think.. once', async () => {
+    const thinking = ui.thinkingCard('call', '.');
+    const json = thinking.toJSON();
+    const text = JSON.stringify(json);
+    assert.ok(text.includes('Docke Think..'), 'thinking card must say Docke Think..');
+    assert.ok(text.includes('.call'), 'thinking card should name the command');
+    assert.ok(!text.includes('DockeDock System'), 'thinking card should not show the footer');
+    assert.strictEqual((text.match(/Think/g) || []).length >= 1, true);
+  });
+
+  await test('commands resolve the client from the message when the event gives none', async () => {
+    // discord.js emits messageCreate with only the message, so handleMessage must
+    // not depend on a second `client` argument.
+    const commands = require('../src/systems/commands');
+    const calls = [];
+    commands.registerCommand({
+      name: '_clientprobe',
+      category: 'Utility',
+      description: 'probe',
+      execute: async ctx => {
+        calls.push(Boolean(ctx.client && ctx.client.user && ctx.client.user.id));
+        await ctx.reply(ui.card({ type: 'success', title: 'Docke Finished', body: 'ok' }));
+      },
+    });
+    const client = {
+      user: { id: 'bot-probe', username: 'DockeDock', displayAvatarURL: () => 'https://cdn.discordapp.com/x.png' },
+      guilds: { cache: new Map() },
+      users: { cache: new Map(), fetch: async () => null },
+    };
+    const sent = [];
+    const message = {
+      id: 'm-probe',
+      client,
+      guild: {
+        id: 'g-probe',
+        name: 'Probe',
+        ownerId: 'owner-probe',
+        members: { me: { id: 'bot-probe', permissions: { has: () => true, toArray: () => [] }, roles: { highest: { position: 50, comparePositionTo: () => 1 } } } },
+        roles: { cache: new Map() },
+        channels: { cache: new Map() },
+        emojis: { cache: new Map() },
+      },
+      member: {
+        id: 'm1',
+        user: { id: 'm1', username: 'probe' },
+        permissions: { has: () => true, toArray: () => [] },
+        roles: { highest: { position: 99, comparePositionTo: () => 1 } },
+      },
+      author: { id: 'm1', bot: false },
+      channel: { id: 'c-probe' },
+      content: '._clientprobe',
+      reply: async payload => {
+        const record = { payload, edits: [], delete: async () => {} };
+        record.edit = async next => {
+          record.edits.push(next);
+          return record;
+        };
+        sent.push(record);
+        return record;
+      },
+    };
+    const handled = await commands.handleMessage(message, undefined);
+    assert.strictEqual(handled, true);
+    assert.deepStrictEqual(calls, [true], 'ctx.client must be the real client even without a second argument');
+    assert.strictEqual(sent.length, 1, 'only one message may be posted (the thinking card)');
+    assert.ok(JSON.stringify(sent[0].payload).includes('Docke Think..'), 'first message must be the thinking card');
+    assert.strictEqual(sent[0].edits.length, 1, 'thinking card must be edited with the result');
+    const finalText = JSON.stringify(sent[0].edits[0]);
+    assert.ok(finalText.includes('Docke Finished'), 'edited card must show the result');
+    commands.getCommands().delete('_clientprobe');
+  });
+
+  await test('thinking card is edited with the error card when a command fails', async () => {
+    const commands = require('../src/systems/commands');
+    commands.registerCommand({
+      name: '_failprobe',
+      category: 'Utility',
+      description: 'probe',
+      execute: async () => {
+        throw new (require('../src/utils/errors').UserError)('Probe failure message');
+      },
+    });
+    const client = { user: { id: 'bot-probe' }, guilds: { cache: new Map() }, users: { cache: new Map(), fetch: async () => null } };
+    const sent = [];
+    const message = {
+      id: 'm-fail',
+      client,
+      guild: {
+        id: 'g-fail',
+        name: 'Probe',
+        ownerId: 'owner-fail',
+        members: { me: { id: 'bot-probe', permissions: { has: () => true, toArray: () => [] }, roles: { highest: { position: 50, comparePositionTo: () => 1 } } } },
+        roles: { cache: new Map() },
+        channels: { cache: new Map() },
+        emojis: { cache: new Map() },
+      },
+      member: { id: 'm1', user: { id: 'm1', username: 'probe' }, permissions: { has: () => true, toArray: () => [] }, roles: { highest: { position: 99, comparePositionTo: () => 1 } } },
+      author: { id: 'm1', bot: false },
+      channel: { id: 'c-fail' },
+      content: '._failprobe',
+      reply: async payload => {
+        const record = { payload, edits: [], delete: async () => {} };
+        record.edit = async next => {
+          record.edits.push(next);
+          return record;
+        };
+        sent.push(record);
+        return record;
+      },
+    };
+    await commands.handleMessage(message, undefined);
+    assert.strictEqual(sent.length, 1, 'only the thinking card message is posted');
+    assert.strictEqual(sent[0].edits.length, 1, 'thinking card must be edited with the error');
+    const finalText = JSON.stringify(sent[0].edits[0]);
+    assert.ok(finalText.includes('Probe failure message'), 'edited card must carry the user-facing error');
+    commands.getCommands().delete('_failprobe');
+  });
+
+  await test('a command with no reply still finalizes the thinking card', async () => {
+    const commands = require('../src/systems/commands');
+    commands.registerCommand({
+      name: '_silentprobe',
+      category: 'Utility',
+      description: 'probe',
+      execute: async () => {},
+    });
+    const client = { user: { id: 'bot-probe' }, guilds: { cache: new Map() }, users: { cache: new Map(), fetch: async () => null } };
+    const sent = [];
+    const message = {
+      id: 'm-silent',
+      client,
+      guild: {
+        id: 'g-silent',
+        name: 'Probe',
+        ownerId: 'owner-silent',
+        members: { me: { id: 'bot-probe', permissions: { has: () => true, toArray: () => [] }, roles: { highest: { position: 50, comparePositionTo: () => 1 } } } },
+        roles: { cache: new Map() },
+        channels: { cache: new Map() },
+        emojis: { cache: new Map() },
+      },
+      member: { id: 'm1', user: { id: 'm1', username: 'probe' }, permissions: { has: () => true, toArray: () => [] }, roles: { highest: { position: 99, comparePositionTo: () => 1 } } },
+      author: { id: 'm1', bot: false },
+      channel: { id: 'c-silent' },
+      content: '._silentprobe',
+      reply: async payload => {
+        const record = { payload, edits: [], delete: async () => {} };
+        record.edit = async next => {
+          record.edits.push(next);
+          return record;
+        };
+        sent.push(record);
+        return record;
+      },
+    };
+    await commands.handleMessage(message, undefined);
+    assert.strictEqual(sent[0].edits.length, 1, 'thinking card must be finalized even without a reply');
+    assert.ok(JSON.stringify(sent[0].edits[0]).includes('Docke Finished'));
+    commands.getCommands().delete('_silentprobe');
   });
 
   await test('branding uploads the Docke emoji as an application emoji when missing', async () => {

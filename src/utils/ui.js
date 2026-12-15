@@ -31,7 +31,7 @@ const {
 const DOCKE_EMOJI_ID = '1582400428161630248';
 const DOCKE_EMOJI = `<:Docke:${DOCKE_EMOJI_ID}>`;
 const FOOTER_BRAND = 'DockeDock System';
-const VERSION_LABEL = 'Docke v1.0';
+const VERSION_LABEL = 'Docke v1.1';
 
 // 0 = unknown, 1 = available, -1 = unavailable. Defaults to available so the
 // branded title is used until the bot positively knows the emoji is missing.
@@ -319,6 +319,21 @@ function payloadFromCard(cardOrCards, options = {}) {
   };
 }
 
+/**
+ * The temporary "Docke Think.." card shown while a command runs.
+ * It is always edited in place with the final result (or an error card), so
+ * the channel never fills with an extra message per command.
+ */
+function thinkingCard(commandName, prefix = '.') {
+  const label = commandName ? `\`${prefix}${commandName}\`` : 'your request';
+  return card({
+    type: 'info',
+    title: 'Docke Think..',
+    body: `> Working on ${label} — this message will update with the result.`,
+    footer: false,
+  });
+}
+
 /** Ready-made status cards */
 function successCard(title, body, extra = {}) {
   return card({ type: 'success', title: title || DEFAULT_TITLES.success, body, ...extra });
@@ -387,6 +402,7 @@ module.exports = {
   validateCard,
   card,
   payloadFromCard,
+  thinkingCard,
   successCard,
   errorCard,
   warningCard,

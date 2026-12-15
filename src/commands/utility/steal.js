@@ -5,7 +5,6 @@ const { parseEmojiMention } = require('../../utils/parse');
 const { UserError, friendlyDiscordError } = require('../../utils/errors');
 const { card, escapeText, kvLines, bulletList } = require('../../utils/ui');
 const { logEvent, kvBlock, userLine } = require('../../systems/modlog');
-const { beginThinking } = require('../../systems/presence');
 
 const MAX_EMOJI_BYTES = 256 * 1024;
 const MAX_PER_COMMAND = 5;
@@ -180,151 +179,146 @@ module.exports = {
       );
     }
 
-    const release = beginThinking('steal');
-    try {
-      const added = [];
-      const failed = [];
-      const skipped = [];
+    const added = [];
+    const failed = [];
+    const skipped = [];
 
-      for (const target of targets) {
-        // Duplicate by ID.
-        if (guild.emojis.cache.get(target.id)) {
-          skipped.push({ name: target.name, reason: 'Already in this server (same emoji)' });
-          continue;
-        }
-
-        const name = sanitizeEmojiName(target.name);
-        const existingByName = [...guild.emojis.cache.values()].find(
-          emoji => emoji.name.toLowerCase() === name.toLowerCase(),
-        );
-        if (existingByName) {
-          skipped.push({ name: target.name, reason: `An emoji named ${escapeText(existingByName.name, 40)} already exists` });
-          continue;
-        }
-
-        // Separate pools per boost tier.
-        const limits = slotLimits(guild);
-        const all = [...guild.emojis.cache.values()];
-        const animatedCount = all.filter(emoji => emoji.animated).length;
-        const staticCount = all.length - animatedCount;
-        const alreadyAddedAnimated = added.filter(entry => entry.animated).length;
-        const alreadyAddedStatic = added.length - alreadyAddedAnimated;
-        if (target.animated && animatedCount + alreadyAddedAnimated >= limits.animated) {
-          skipped.push({ name: target.name, reason: `No animated emoji slots available (${limits.animated})` });
-          continue;
-        }
-        if (!target.animated && staticCount + alreadyAddedStatic >= limits.static) {
-          skipped.push({ name: target.name, reason: `No static emoji slots available (${limits.static})` });
-          continue;
-        }
-
-        // eslint-disable-next-line no-await-in-loop
-        const asset = await fetchEmojiAsset(target);
-        if (!asset.ok) {
-          failed.push({ name: target.name, reason: asset.reason });
-          continue;
-        }
-
-        try {
-          // eslint-disable-next-line no-await-in-loop
-          const created = await guild.emojis.create({
-            attachment: asset.buffer,
-            name,
-            reason: `Emoji stolen by ${member.user.username} (${member.id})`,
-          });
-          added.push({
-            id: created.id,
-            name: created.name,
-            animated: Boolean(created.animated),
-            source: target.source,
-            sourceId: target.id,
-          });
-        } catch (error) {
-          failed.push({ name: target.name, reason: friendlyDiscordError(error) });
-        }
+    for (const target of targets) {
+      // Duplicate by ID.
+      if (guild.emojis.cache.get(target.id)) {
+        skipped.push({ name: target.name, reason: 'Already in this server (same emoji)' });
+        continue;
       }
 
-      if (added.length) {
-        await logEvent(guild, {
-          type: 'info',
-          title: 'Emoji Added',
-          blocks: [
-            kvBlock([
-              ['Added By', userLine(member.user)],
-              ['Count', `${added.length}`],
-              [
-                'Emojis',
-                added.map(entry => `**${escapeText(entry.name, 64)}** \`${entry.id}\` (${entry.animated ? 'animated' : 'static'})`).join('\n'),
-              ],
-            ]),
-          ],
-          dedupeKey: `emoji-add:${guild.id}:${added.map(entry => entry.id).join(',')}`,
-        });
-      }
-
-      const blocks = [];
-      const summaryLines = [];
-      if (added.length) {
-        summaryLines.push(['Added', `${added.length}`]);
-        summaryLines.push(['Server', escapeText(guild.name, 100)]);
-      }
-      if (skipped.length) summaryLines.push(['Skipped', `${skipped.length}`]);
-      if (failed.length) summaryLines.push(['Failed', `${failed.length}`]);
-
-      if (summaryLines.length) blocks.push(kvLines(summaryLines));
-
-      if (added.length) {
-        blocks.push(
-          `**Added Emojis**\n${bulletList(
-            added.map(
-              entry =>
-                `**${escapeText(entry.name, 60)}** \`${entry.id}\` — ${entry.animated ? 'animated' : 'static'}${entry.source ? ` — from ${escapeText(entry.source, 40)}` : ''}`,
-            ),
-            { maxChars: 1200 },
-          )}`,
-        );
-      }
-      if (skipped.length) {
-        blocks.push(
-          `**Skipped**\n${bulletList(
-            skipped.map(entry => `${escapeText(entry.name, 60)} — ${entry.reason}`),
-            { maxChars: 600 },
-          )}`,
-        );
-      }
-      if (failed.length) {
-        blocks.push(
-          `**Failed**\n${bulletList(
-            failed.map(entry => `${escapeText(entry.name, 60)} — ${escapeText(entry.reason, 120)}`),
-            { maxChars: 600 },
-          )}`,
-        );
-      }
-
-      // A small 128px thumbnail keeps the card clean; the raw emoji image is not
-      // embedded as a big media block.
-      const first = added[0];
-      const thumbnail = first
-        ? `https://cdn.discordapp.com/emojis/${first.id}.${first.animated ? 'gif' : 'png'}?size=128`
-        : null;
-
-      await ctx.reply(
-        card({
-          type: added.length ? 'success' : failed.length ? 'warning' : 'neutral',
-          title: added.length ? 'Docke Finished' : 'Docke Info',
-          body: added.length
-            ? '> The emoji was copied into this server.'
-            : '> No emoji was copied.',
-          blocks,
-          thumbnail: thumbnail ? { url: thumbnail, description: 'Copied emoji' } : null,
-          timestamp: true,
-        }),
+      const name = sanitizeEmojiName(target.name);
+      const existingByName = [...guild.emojis.cache.values()].find(
+        emoji => emoji.name.toLowerCase() === name.toLowerCase(),
       );
+      if (existingByName) {
+        skipped.push({ name: target.name, reason: `An emoji named ${escapeText(existingByName.name, 40)} already exists` });
+        continue;
+      }
 
-      void rawArgs;
-      void client;
-    } finally {
-      release();
+      // Separate pools per boost tier.
+      const limits = slotLimits(guild);
+      const all = [...guild.emojis.cache.values()];
+      const animatedCount = all.filter(emoji => emoji.animated).length;
+      const staticCount = all.length - animatedCount;
+      const alreadyAddedAnimated = added.filter(entry => entry.animated).length;
+      const alreadyAddedStatic = added.length - alreadyAddedAnimated;
+      if (target.animated && animatedCount + alreadyAddedAnimated >= limits.animated) {
+        skipped.push({ name: target.name, reason: `No animated emoji slots available (${limits.animated})` });
+        continue;
+      }
+      if (!target.animated && staticCount + alreadyAddedStatic >= limits.static) {
+        skipped.push({ name: target.name, reason: `No static emoji slots available (${limits.static})` });
+        continue;
+      }
+
+      // eslint-disable-next-line no-await-in-loop
+      const asset = await fetchEmojiAsset(target);
+      if (!asset.ok) {
+        failed.push({ name: target.name, reason: asset.reason });
+        continue;
+      }
+
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        const created = await guild.emojis.create({
+          attachment: asset.buffer,
+          name,
+          reason: `Emoji stolen by ${member.user.username} (${member.id})`,
+        });
+        added.push({
+          id: created.id,
+          name: created.name,
+          animated: Boolean(created.animated),
+          source: target.source,
+          sourceId: target.id,
+        });
+      } catch (error) {
+        failed.push({ name: target.name, reason: friendlyDiscordError(error) });
+      }
     }
+
+    if (added.length) {
+      await logEvent(guild, {
+        type: 'info',
+        title: 'Emoji Added',
+        blocks: [
+          kvBlock([
+            ['Added By', userLine(member.user)],
+            ['Count', `${added.length}`],
+            [
+              'Emojis',
+              added.map(entry => `**${escapeText(entry.name, 64)}** \`${entry.id}\` (${entry.animated ? 'animated' : 'static'})`).join('\n'),
+            ],
+          ]),
+        ],
+        dedupeKey: `emoji-add:${guild.id}:${added.map(entry => entry.id).join(',')}`,
+      });
+    }
+
+    const blocks = [];
+    const summaryLines = [];
+    if (added.length) {
+      summaryLines.push(['Added', `${added.length}`]);
+      summaryLines.push(['Server', escapeText(guild.name, 100)]);
+    }
+    if (skipped.length) summaryLines.push(['Skipped', `${skipped.length}`]);
+    if (failed.length) summaryLines.push(['Failed', `${failed.length}`]);
+
+    if (summaryLines.length) blocks.push(kvLines(summaryLines));
+
+    if (added.length) {
+      blocks.push(
+        `**Added Emojis**\n${bulletList(
+          added.map(
+            entry =>
+              `**${escapeText(entry.name, 60)}** \`${entry.id}\` — ${entry.animated ? 'animated' : 'static'}${entry.source ? ` — from ${escapeText(entry.source, 40)}` : ''}`,
+          ),
+          { maxChars: 1200 },
+        )}`,
+      );
+    }
+    if (skipped.length) {
+      blocks.push(
+        `**Skipped**\n${bulletList(
+          skipped.map(entry => `${escapeText(entry.name, 60)} — ${entry.reason}`),
+          { maxChars: 600 },
+        )}`,
+      );
+    }
+    if (failed.length) {
+      blocks.push(
+        `**Failed**\n${bulletList(
+          failed.map(entry => `${escapeText(entry.name, 60)} — ${escapeText(entry.reason, 120)}`),
+          { maxChars: 600 },
+        )}`,
+      );
+    }
+
+    // A small 128px thumbnail keeps the card clean; the raw emoji image is not
+    // embedded as a big media block.
+    const first = added[0];
+    const thumbnail = first
+      ? `https://cdn.discordapp.com/emojis/${first.id}.${first.animated ? 'gif' : 'png'}?size=128`
+      : null;
+
+    await ctx.reply(
+      card({
+        type: added.length ? 'success' : failed.length ? 'warning' : 'neutral',
+        title: added.length ? 'Docke Finished' : 'Docke Info',
+        body: added.length
+          ? '> The emoji was copied into this server.'
+          : '> No emoji was copied.',
+        blocks,
+        thumbnail: thumbnail ? { url: thumbnail, description: 'Copied emoji' } : null,
+        timestamp: true,
+      }),
+    );
+
+    void rawArgs;
+    void client;
   },
 };
