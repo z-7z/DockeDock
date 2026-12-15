@@ -35,6 +35,7 @@ const { createLogger } = require('../utils/logger');
 const { resolveChannel } = require('../utils/discord');
 const { relativeTimestamp } = require('../utils/time');
 const { registerNamespace } = require('./interactions');
+const { icon } = require('../utils/icons');
 
 const log = createLogger('NSFW');
 
@@ -609,11 +610,13 @@ async function sendToReview(guild, message, target, score, meta = {}) {
             {
               label: 'Delete Message',
               value: 'delete',
+              emoji: icon('trash') || undefined,
               description: 'Delete the flagged message and log the decision',
             },
             {
               label: 'Allow Message',
               value: 'ignore',
+              emoji: icon('safe') || undefined,
               description: 'Keep the message and log the decision',
             },
           ],

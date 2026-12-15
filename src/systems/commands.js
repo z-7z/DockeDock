@@ -124,6 +124,19 @@ function isOwner(userId) {
 }
 
 /**
+ * v1.7: build the small "Usage: `.cmd ...`" line shown on error cards.
+ * Returns undefined when the command has no usage or the error already
+ * contains it (avoids repeating the same instruction twice).
+ */
+function usageHint(command, prefix, errorBody) {
+  const usage = command?.usage ? String(command.usage).trim() : '';
+  if (!usage) return undefined;
+  const text = String(errorBody || '');
+  if (text.includes(usage) || /\busage\b/i.test(text)) return undefined;
+  return `-# Usage: \`${usage.replace(/`/g, '')}\``;
+}
+
+/**
  * Handle an incoming prefix message.
  * Returns true when the message was handled as a command.
  */
@@ -162,9 +175,12 @@ async function handleMessage(message, client) {
 
   // Invoker permission check.
   if (command.adminOnly && !hasPermission(member, PermissionFlagsBits.Administrator)) {
+    const hint = usageHint(command, prefix, '');
     await replyCard(
       message,
-      errorCard('You need the **Administrator** permission to use this command.', 'Docke Error'),
+      errorCard('You need the **Administrator** permission to use this command.', 'Docke Error', {
+        blocks: hint ? [hint] : undefined,
+      }),
     );
     return true;
   }
@@ -173,9 +189,12 @@ async function handleMessage(message, client) {
     if (flag === undefined) continue;
     if (!hasPermission(member, flag)) {
       const pretty = flagName.replace(/([a-z])([A-Z])/g, '$1 $2');
+      const hint = usageHint(command, prefix, '');
       await replyCard(
         message,
-        errorCard(`You need the **${pretty}** permission to use this command.`, 'Docke Error'),
+        errorCard(`You need the **${pretty}** permission to use this command.`, 'Docke Error', {
+          blocks: hint ? [hint] : undefined,
+        }),
       );
       return true;
     }
@@ -190,9 +209,12 @@ async function handleMessage(message, client) {
     });
     if (missing.length) {
       const pretty = missing.map(f => f.replace(/([a-z])([A-Z])/g, '$1 $2')).join(', ');
+      const hint = usageHint(command, prefix, '');
       await replyCard(
         message,
-        errorCard(`I am missing required permissions: **${pretty}**.`, 'Docke Error'),
+        errorCard(`I am missing required permissions: **${pretty}**.`, 'Docke Error', {
+          blocks: hint ? [hint] : undefined,
+        }),
       );
       return true;
     }
@@ -202,9 +224,12 @@ async function handleMessage(message, client) {
   if (!isOwner(message.author.id)) {
     const remaining = checkCooldown(command, message.author.id);
     if (remaining > 0) {
+      const hint = usageHint(command, prefix, '');
       await replyCard(
         message,
-        errorCard(`This command is on cooldown. Try again in **${remaining}s**.`, 'Docke Error'),
+        errorCard(`This command is on cooldown. Try again in **${remaining}s**.`, 'Docke Error', {
+          blocks: hint ? [hint] : undefined,
+        }),
       );
       return true;
     }
@@ -265,7 +290,13 @@ async function handleMessage(message, client) {
     else log.info(`User error in command (${command.name})`, { message: error.message });
     const title = isUser ? error.title : undefined;
     const body = isUser ? error.message : friendlyDiscordError(error);
-    const errorBuilt = errorCard(body, title, { timestamp: true });
+    // v1.7: a usage hint is appended to error cards when the command declares one
+    // and the error message does not already explain the usage itself.
+    const usage = usageHint(command, prefix, body);
+    const errorBuilt = errorCard(body, title, {
+      timestamp: true,
+      blocks: usage ? [usage] : undefined,
+    });
     try {
       if (!finalized) {
         finalized = true;
@@ -289,7 +320,7 @@ async function handleMessage(message, client) {
         thinkingMessage,
         card({
           type: 'success',
-          title: 'Docke Finished',
+          title: 'Docke Done',
           body: '> The command finished successfully.',
           timestamp: true,
         }),

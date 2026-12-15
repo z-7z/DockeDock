@@ -126,7 +126,7 @@ module.exports = {
     await ctx.reply(
       card({
         type: deletedCount > 0 ? 'success' : 'warning',
-        title: 'Docke Finished',
+        title: 'Docke Messages Deleted',
         icon: deletedCount > 0 ? 'trash' : undefined,
         iconGuild: guild.id,
         blocks: [kvLines(lines)],

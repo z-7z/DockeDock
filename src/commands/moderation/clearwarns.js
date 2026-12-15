@@ -57,7 +57,8 @@ module.exports = {
     await ctx.reply(
       card({
         type: 'success',
-        title: 'Docke Finished',
+        title: 'Docke Warnings Cleared',
+        icon: 'safe',
         blocks: [
           kvLines([
             ['Member', `${escapeText(target.user.username, 64)} (${target.id})`],

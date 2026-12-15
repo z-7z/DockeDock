@@ -4,7 +4,7 @@ DockeDock is a prefix-command Discord system bot for a Deobfuscation community: 
 
 - **Prefix commands only**: default prefix `.` (configurable with `PREFIX`).
 - **Components V2 only**: every bot response is a V2 container with text displays, buttons and select menus. No classic embeds, no content messages.
-- **Branding**: one unified accent color for every card, the Docke yellow `#FFD427`. The single custom Docke emoji appears only at the start of card titles, exactly once, and is omitted automatically if no emoji is available. **Titles never contain any other emoji** — the 3D Fluency icons are shown inside the description instead. Footer: `DockeDock System • Docke v1.6`.
+- **Branding**: the base identity color stays Docke yellow `#FFD427`, while cards pick a soft status accent — green `#3BA55D` for success, red `#ED4245` for error, orange `#FAA61A` for warning, yellow for info/neutral. The single custom Docke emoji appears only at the start of card titles, exactly once, and is omitted automatically if no emoji is available. **Titles never contain any other emoji** — the 3D Fluency icons are shown inside the description instead (each card type gets a default icon: `safe` for success, `deny` for error, `shield` for warning, `info` for info, and the thinking card shows a clock). Footer: `DockeDock System • Docke v1.7`.
 - **3D Fluency icons**: the bot ships **12 icons** in `assets/icons/` (from the icons8 *3D Fluency* style): `shield` (protection / banned members), `deny` (blocked / failed bans), `trash` (deleted messages), `stats` (reports), `safe` (clean / success), `megaphone` (announcements / `.say`), `crown` (server owner), `gear` (settings), `info` (information / help), `fun` (fun commands), `clock` (time / latency) and `user` (members). On startup they are uploaded as **application emojis** named `DockeShield`, `DockeDeny`, `DockeTrash`, `DockeStats`, `DockeSafe`, `DockeMegaphone`, `DockeCrown`, `DockeGear`, `DockeInfo`, `DockeFun`, `DockeClock` and `DockeUser` (reusing existing ones, with a guild upload fallback) and used inside card **descriptions** (never in titles). If an icon is unavailable it is simply omitted.
 - **Buttons**: every interactive button is **grey** (`ButtonStyle.Secondary`) — blue, green and red styles are ignored so the whole bot looks uniform. Link buttons keep the link style.
 - **Automatic Docke emoji**: on startup the bot looks for a `Docke` emoji. If none exists it uploads `assets/docke-emoji.png` as an **application emoji** (available in every server the bot is in). If application emojis are unavailable it uploads it into each server where it has **Manage Expressions** (including servers it joins later). No manual emoji upload is needed.
@@ -93,7 +93,7 @@ Discord only allows letters, digits and underscores in emoji names, so separator
 1. **Title** — a short textbox (the card title, up to 80 characters). Only the Docke emoji is added to the title (v1.5 branding rule); any other emoji the administrator types is kept as written in the title text.
 2. **Description** — a paragraph textbox (the message body, up to 2000 characters).
 
-Submitting the modal acknowledges the interaction first (ephemeral), posts the owner message card in the target channel and then edits the ephemeral card with a **Docke Finished** result. The posted card shows the title, the description and the owner's name as a plain signature line with the crown icon — **no owner picture** and **no official link**. Every `.say` message is recorded in the moderation log (`Owner Message Sent`).
+Submitting the modal acknowledges the interaction first (ephemeral), posts the owner message card in the target channel and then edits the ephemeral card with a **Docke Message Sent** result. The posted card shows the title, the description and the owner's name as a plain signature line with the crown icon — **no owner picture** and **no official link**. Every `.say` message is recorded in the moderation log (`Owner Message Sent`).
 
 ## `.traps` protection traps
 
@@ -212,6 +212,21 @@ npm test
 Runs offline checks for parsing, Components V2 limits, the unified card accent color, title emoji behavior (Docke emoji only, icons in descriptions), the automatic application/guild emoji upload, the 3D Fluency icon set (12 assets, upload/reuse, icon-less fallback, usage across commands), the grey-button rule, the official-link placement, the Trap Room stats card and ban log, the failed-ban `Docke Failed` fallback, the `.say` modal/command/owner card (no picture, no link), presence rotation and the in-card thinking flow, invite validation, SQLite persistence (including `trap_stats` / `trap_log`), NSFW thresholds and URL safety, cleanup protection and deletion logic, command loading, role hierarchy rules, the dropdown-driven panels and the interaction acknowledgement / router safety net.
 
 ## Version
+
+**Docke v1.7** — released on GitHub as the `v1.7` tag/release.
+
+### v1.7 changes
+
+- **Automatic 3D icons per card type**: every card now carries its own icon inside the description — success gets `DockeSafe`, error gets `DockeDeny`, warning gets `DockeShield`, info gets `DockeInfo`, and neutral cards stay clean. Pass `icon: null` to opt out, or `icon: 'key'` to choose another.
+- **Status colors**: accents now follow the card type (`#3BA55D` success, `#ED4245` error, `#FAA61A` warning, `#FFD427` info/neutral). `accentColor` still overrides everything, and `accentColor: false` still removes the bar.
+- **Tighter layout**: separators between body blocks and before the footer are compact (`Small`), while the header divider keeps its `Large` spacing so titles stay crisp.
+- **Usage hints on errors**: failed commands now append a subtle `-# Usage: \`…\`` line when the command defines a usage string, without repeating it when the error body already explains the usage.
+- **Clearer titles**: commands finish with specific titles — `Docke Member Banned`, `Docke Channel Locked`, `Docke Message Sent`, `Docke Call Sent`, `Docke Logs Updated`, `Docke Warnings Cleared`, and more. The silent-command fallback is now `Docke Done`.
+- **Three new 3D icons** (15 total): `DockeWarning` (warning), `DockeLock` (lock), `DockeMute` (mute). Icons also appear on dropdown options in `.traps`, the role manager and NSFW review, plus the new panel icon for the role manager.
+- **Thinking card clock**: the "thinking" placeholder now shows the `DockeClock` icon.
+- **`.botinfo` upgrade**: now shows the Docke version, memory usage, ready/total icon count and the database state alongside the existing fields.
+- **`.help` upgrade**: the overview lists every command's aliases in parentheses, and a footer hint explains how to get usage and permissions for one command.
+- **Cosmetics**: the `.say` owner message now shows a relative `Published <t:…:R>` timestamp.
 
 **Docke v1.6** — released on GitHub as the `v1.6` tag/release.
 

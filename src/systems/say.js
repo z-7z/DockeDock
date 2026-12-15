@@ -174,11 +174,16 @@ function buildOwnerMessageCard(options = {}) {
   // v1.6: no owner picture (no thumbnail) — the owner name is only a plain
   // signature line with the crown icon, and the official server link is not
   // repeated on every owner message.
+  // v1.7: the owner message also shows when it was published (relative time).
+  const now = options.timestamp ?? Date.now();
   return card({
     type: 'info',
     title,
     body: description,
-    blocks: [`${crown ? `${crown} ` : ''}— ${ownerName}`],
+    blocks: [
+      `${crown ? `${crown} ` : ''}— ${ownerName}`,
+      `-# Published <t:${Math.floor(new Date(now).getTime() / 1000)}:R>`,
+    ],
     timestamp: true,
   });
 }
@@ -364,7 +369,7 @@ async function handleSayModal(interaction, parts = {}) {
       interaction,
       card({
         type: 'success',
-        title: 'Docke Finished',
+        title: 'Docke Message Sent',
         body: `> ${safe ? `${safe} ` : ''}The owner message **${escapeText(title, MAX_TITLE_LENGTH)}** was posted in <#${channel.id}>.`,
         blocks: [
           kvLines([

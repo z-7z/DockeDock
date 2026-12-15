@@ -86,7 +86,7 @@ module.exports = {
 
     const result = card({
       type: 'success',
-      title: 'Docke Finished',
+      title: 'Docke Member Banned',
       icon: 'shield',
       iconGuild: guild.id,
       blocks: [

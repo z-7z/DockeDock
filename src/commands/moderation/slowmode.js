@@ -130,7 +130,8 @@ module.exports = {
     await ctx.reply(
       card({
         type: 'success',
-        title: 'Docke Finished',
+        title: 'Docke Slowmode Updated',
+        icon: 'clock',
         body: seconds
           ? `> Slowmode is now **${describeSlowmode(seconds)}** in <#${targetChannel.id}>.`
           : `> Slowmode was turned **off** in <#${targetChannel.id}>.`,

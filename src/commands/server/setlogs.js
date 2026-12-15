@@ -72,7 +72,8 @@ module.exports = {
     await ctx.reply(
       card({
         type: 'success',
-        title: 'Docke Finished',
+        title: 'Docke Logs Updated',
+        icon: 'gear',
         body: '> The moderation log channel was updated.',
         blocks: [kvLines([['Log Channel', `<#${channel.id}>`], ['Changed By', `<@${member.id}>`]])],
         timestamp: true,

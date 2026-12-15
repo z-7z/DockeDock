@@ -89,7 +89,7 @@ module.exports = {
     await ctx.reply(
       card({
         type: 'success',
-        title: 'Docke Finished',
+        title: 'Docke Call Sent',
         icon: 'megaphone',
         iconGuild: guild.id,
         body: 'The private notification was delivered successfully.',
