@@ -31,6 +31,7 @@ require('./src/systems/cleanup');
 require('./src/systems/rolemgr');
 require('./src/systems/nsfw');
 require('./src/systems/traps');
+require('./src/systems/say');
 
 const log = createLogger('DockeDock');
 
@@ -54,7 +55,7 @@ function buildClient() {
     partials: [Partials.Channel],
     presence: {
       status: 'online',
-      activities: [{ name: 'Custom Status', state: 'Docke Working In Your Job', type: ActivityType.Custom }],
+      activities: [{ name: 'Custom Status', state: 'Docke On Duty • Keeping Your Server Safe', type: ActivityType.Custom }],
     },
     allowedMentions: { parse: [], users: [], roles: [], repliedUser: false },
   });

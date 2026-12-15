@@ -16,7 +16,7 @@ module.exports = {
   once: true,
   async execute(client) {
     setClient(client);
-    // Every (re)connect starts the idle rotation on "Docke Working In Your Job".
+    // Every (re)connect starts the idle rotation on "Docke On Duty • Keeping Your Server Safe".
     resetIdlePhase();
     restoreIdlePresence();
 

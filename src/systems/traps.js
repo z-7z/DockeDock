@@ -371,11 +371,12 @@ function buildTrapWarningCard(guild, channel) {
     return `${mark ? `${mark} ` : ''}**${label}** — ${who}${detail}${when}`;
   });
 
+  // v1.5: the title only carries the Docke emoji; the 3D icons live in the
+  // Stats block below (no icon prefix on the intro line, so the shield is not
+  // repeated twice in the same card).
   return card({
     type: 'warning',
     title: 'Docke Trap Room',
-    icon: 'shield',
-    iconGuild: gid,
     body: `> This room is a **spam trap** in **${escapeText(guild.name, 100)}**. Writing here gets you **banned**, and your messages are deleted.`,
     blocks: [
       `${statsIcon ? `${statsIcon} ` : ''}**Stats**\n${statLines.join('\n')}`,
@@ -1223,15 +1224,20 @@ function renderTrapPanel(guild, notice) {
   const blocks = [];
   if (notice) blocks.push(notice);
 
-  blocks.push(
-    kvLines([
-      [`${guildIcon(guild.id, 'shield') ? `${guildIcon(guild.id, 'shield')} ` : ''}Spam Trap`, status.spam.enabled ? `Enabled • <#${status.spam.channelId || 'unknown'}>` : 'Disabled'],
-      ['Spam Trap Room', status.spam.name ? `\`${escapeText(status.spam.name, 60)}\`` : 'Not created yet'],
-      [`${guildIcon(guild.id, 'deny') ? `${guildIcon(guild.id, 'deny')} ` : ''}Mrbest Trap`, status.mrbest.enabled ? 'Enabled • bans after 4 images in a burst or spread across rooms' : 'Disabled'],
-      [`${guildIcon(guild.id, 'deny') ? `${guildIcon(guild.id, 'deny')} ` : ''}Hackers Trap`, status.hackers.enabled ? `Enabled • temporary ban (${formatDuration(status.hackers.banSeconds)})` : 'Disabled'],
-      [`${guildIcon(guild.id, 'stats') ? `${guildIcon(guild.id, 'stats')} ` : ''}Active Temp Bans`, `${activeTempBans}`],
-    ]),
-  );
+  // v1.5: kvLines wraps labels in backticks, so the icon mentions must sit in
+  // front of the backticked label (never inside it) to render as real emojis.
+  const mark = key => {
+    const glyph = guildIcon(guild.id, key);
+    return glyph ? `${glyph} ` : '';
+  };
+  const statusLines = [
+    `${mark('shield')}\`Spam Trap\`  ${status.spam.enabled ? `Enabled • <#${status.spam.channelId || 'unknown'}>` : 'Disabled'}`,
+    `\`Spam Trap Room\`  ${status.spam.name ? `\`${escapeText(status.spam.name, 60)}\`` : 'Not created yet'}`,
+    `${mark('deny')}\`Mrbest Trap\`  ${status.mrbest.enabled ? 'Enabled • bans after 4 images in a burst or spread across rooms' : 'Disabled'}`,
+    `${mark('deny')}\`Hackers Trap\`  ${status.hackers.enabled ? `Enabled • temporary ban (${formatDuration(status.hackers.banSeconds)})` : 'Disabled'}`,
+    `${mark('stats')}\`Active Temp Bans\`  ${activeTempBans}`,
+  ];
+  blocks.push(statusLines.join('\n'));
 
   const rows = [
     actionRow(

@@ -4,10 +4,11 @@ DockeDock is a prefix-command Discord system bot for a Deobfuscation community: 
 
 - **Prefix commands only**: default prefix `.` (configurable with `PREFIX`).
 - **Components V2 only**: every bot response is a V2 container with text displays, buttons and select menus. No classic embeds, no content messages.
-- **Branding**: one unified accent color for every card, the Docke yellow `#FFD427`. The single custom Docke emoji appears only at the start of card titles, exactly once, and is omitted automatically if no emoji is available. Footer: `DockeDock System • Docke v1.4`.
-- **3D Fluency icons**: the bot ships five icons in `assets/icons/` (from the icons8 *3D Fluency* style): `shield` (protection / banned members), `deny` (blocked / failed bans), `trash` (deleted messages), `stats` (reports) and `safe` (clean / success). On startup they are uploaded as **application emojis** named `DockeShield`, `DockeDeny`, `DockeTrash`, `DockeStats` and `DockeSafe` (reusing existing ones, with a guild upload fallback) and used in the Trap Room card, the trap panel, moderation results and cleanup cards. If an icon is unavailable it is simply omitted.
+- **Branding**: one unified accent color for every card, the Docke yellow `#FFD427`. The single custom Docke emoji appears only at the start of card titles, exactly once, and is omitted automatically if no emoji is available. **Titles never contain any other emoji** — the 3D Fluency icons are shown inside the description instead. Footer: `DockeDock System • Docke v1.5`.
+- **3D Fluency icons**: the bot ships five icons in `assets/icons/` (from the icons8 *3D Fluency* style): `shield` (protection / banned members), `deny` (blocked / failed bans), `trash` (deleted messages), `stats` (reports) and `safe` (clean / success). On startup they are uploaded as **application emojis** named `DockeShield`, `DockeDeny`, `DockeTrash`, `DockeStats` and `DockeSafe` (reusing existing ones, with a guild upload fallback) and used inside card **descriptions** (never in titles). If an icon is unavailable it is simply omitted.
 - **Automatic Docke emoji**: on startup the bot looks for a `Docke` emoji. If none exists it uploads `assets/docke-emoji.png` as an **application emoji** (available in every server the bot is in). If application emojis are unavailable it uploads it into each server where it has **Manage Expressions** (including servers it joins later). No manual emoji upload is needed.
-- **Presence**: the bot status only rotates between **`Docke Working In Your Job`** and **`Docke Run In: <server count>`**. Thinking feedback is never written to the bot status (it would flicker with many servers/commands and hit Discord's presence rate limit).
+- **Presence**: the bot status rotates through three short texts — **`Docke On Duty • Keeping Your Server Safe`**, **`Docke Guarding <N> Servers`** and **`Official Server: dsc.gg/dockedock`**. Thinking feedback is never written to the bot status (it would flicker with many servers/commands and hit Discord's presence rate limit).
+- **Official server**: https://dsc.gg/dockedock — shown in the bot status, the footer of the `.say` owner message, `.botinfo` and `.help`.
 - **Thinking card**: when a command starts, the bot replies with a temporary **`Docke Think..`** card and then **edits that same message** with the result (or the error card), so every command leaves exactly one message behind.
 - **Persistence**: SQLite at `/data/dockedock.sqlite` on Railway (automatically falls back to `./data/dockedock.sqlite` locally).
 - **Reliability**: every destructive action re-checks permissions and role hierarchy, never reports fake success, and reports real results.
@@ -82,6 +83,16 @@ Discord only allows letters, digits and underscores in emoji names, so separator
 | `.setlogs #channel` | Set the moderation log channel. |
 | `.protect <list|add|remove> <type> <resource>` | Protect channels, roles, emojis and stickers from `.kill`. |
 | `.kill` | Controlled cleanup flow with select menus, previews and typed confirmation. |
+| `.say [#channel]` | **Administrator only.** Speak on behalf of the server owner: opens a Docke Say panel, the **Write Owner Message** button opens a two-textbox modal (**Title** + **Description**) and the submitted card is posted in the channel (or in `#channel`) with the owner's name/avatar and the official server link. |
+
+## `.say` — owner messages
+
+`.say` is restricted to members with the **Administrator** permission (and the server owner); regular members are refused with an ephemeral error. Because Discord modals can only be opened from an interaction, the command posts a small **Docke Say** panel whose **Write Owner Message** button opens the modal:
+
+1. **Title** — a short textbox (the card title, up to 80 characters). Only the Docke emoji is added to the title (v1.5 branding rule); any other emoji the administrator types is kept as written in the title text.
+2. **Description** — a paragraph textbox (the message body, up to 2000 characters).
+
+Submitting the modal acknowledges the interaction first (ephemeral), posts the owner message card in the target channel and then edits the ephemeral card with a **Docke Finished** result. The posted card shows the title, the description, the owner's name and avatar as the thumbnail, and the official link `https://dsc.gg/dockedock`. Every `.say` message is recorded in the moderation log (`Owner Message Sent`).
 
 ## `.traps` protection traps
 
@@ -197,11 +208,19 @@ SQLite tables: `settings` (per-guild configuration), `warnings`, `trusted_bots`,
 npm test
 ```
 
-Runs offline checks for parsing, Components V2 limits, the unified card accent color, title emoji behavior, the automatic application/guild emoji upload, the 3D Fluency icon set (assets, upload/reuse, icon-less fallback), the Trap Room stats card and ban log, the failed-ban `Docke Failed` fallback, presence rotation and the in-card thinking flow, invite validation, SQLite persistence (including `trap_stats` / `trap_log`), NSFW thresholds and URL safety, cleanup protection and deletion logic, command loading, role hierarchy rules, the dropdown-driven panels and the interaction acknowledgement / router safety net.
+Runs offline checks for parsing, Components V2 limits, the unified card accent color, title emoji behavior (Docke emoji only, icons in descriptions), the automatic application/guild emoji upload, the 3D Fluency icon set (assets, upload/reuse, icon-less fallback), the Trap Room stats card and ban log, the failed-ban `Docke Failed` fallback, the `.say` modal/command/owner card and the official link, presence rotation and the in-card thinking flow, invite validation, SQLite persistence (including `trap_stats` / `trap_log`), NSFW thresholds and URL safety, cleanup protection and deletion logic, command loading, role hierarchy rules, the dropdown-driven panels and the interaction acknowledgement / router safety net.
 
 ## Version
 
-**Docke v1.4** — released on GitHub as the `v1.4` tag/release.
+**Docke v1.5** — released on GitHub as the `v1.5` tag/release.
+
+### v1.5 changes
+- **New `.say` command (Administrator only)**: speak on behalf of the server owner. It opens a modal with **two textboxes** — **Title** and **Description** — and posts the written card in the channel (or in the `#channel` given to the command) with the owner's name and avatar. Regular members and non-administrators are refused.
+- **Branding rule enforced in code**: card **titles only ever carry the Docke emoji**. The 3D Fluency icons moved from titles into the **descriptions** (v1.4 had them next to the title). `ui.titleText()` now ignores any icon argument so a second title emoji can never slip in.
+- **Official server link**: https://dsc.gg/dockedock is now shown in the bot status, the `.say` owner message and panel, `.botinfo`, `.help` and the result cards.
+- **Status refresh**: the presence rotation was replaced with three clearer lines — `Docke On Duty • Keeping Your Server Safe`, `Docke Guarding <N> Servers` (singular/plural aware) and `Official Server: dsc.gg/dockedock` — still inside Discord's 5 updates / 60 s presence limit.
+- **Description polish**: the `.say` panel, owner message and result cards use the compact key/value layout, the owner signature and the shield icon inside the description.
+- New helpers: `src/utils/links.js` (official links), `src/systems/say.js` (modal, panel, owner card, delivery) and the `say:*` interaction namespace (button + modal).
 
 ### v1.4 changes
 - **Support New Icons**: five icons from the icons8 **3D Fluency** style now ship with the bot (`assets/icons/`: `shield.png`, `deny.png`, `trash.png`, `stats.png`, `safe.png`, 128×128 transparent PNG). At startup they are uploaded as application emojis (`DockeShield`, `DockeDeny`, `DockeTrash`, `DockeStats`, `DockeSafe`) — existing ones are reused, and a guild upload fallback runs when application emojis are unavailable. They appear on the Trap Room card, the `.traps` panel, `.traps status`, moderation results (`.ban`, `.kick`, `.delete`) and the `.kill` cleanup cards. Icons are omitted automatically if an upload fails, so cards never show a broken emoji.

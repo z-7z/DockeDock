@@ -310,6 +310,25 @@ async function main() {
     assert.ok(text.includes('Not configured'));
   });
 
+  await run('.say opens the owner message panel (Administrator only)', async () => {
+    const guild = makeGuild({ id: 'g-say' });
+    const cmd = commands.getCommand('say');
+    assert.ok(cmd, '.say must be loaded');
+    assert.ok(cmd.permissions.includes('Administrator'));
+    const ctx = makeCtx(cmd, '', guild);
+    await cmd.execute(ctx);
+    const payload = assertValidCardPayload(ctx.payloads[0]);
+    const text = JSON.stringify(payload);
+    assert.ok(text.includes('Docke Say'), 'panel title');
+    assert.ok(text.includes('Write Owner Message'), 'panel button');
+    assert.ok(text.includes('say:open:c1'), 'button custom id carries the channel');
+    assert.ok(text.includes('https://dsc.gg/dockedock'), 'official server link');
+    // Regular members (no Administrator) are refused.
+    const memberCtx = makeCtx(cmd, '', guild);
+    memberCtx.member = { ...memberCtx.member, permissions: { has: () => false, toArray: () => [] } };
+    await assert.rejects(() => cmd.execute(memberCtx), /Administrator/);
+  });
+
   await run('fun commands render cards', async () => {
     const guild = makeGuild();
     const cases = [

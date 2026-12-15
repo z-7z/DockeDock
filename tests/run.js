@@ -549,7 +549,7 @@ async function main() {
     const json = ui.card({ type: 'info', title: 'Docke Help', body: 'Body', timestamp: true }).toJSON();
     const text = JSON.stringify(json);
     assert.ok(text.includes('DockeDock System'), 'footer brand missing');
-    assert.ok(text.includes('Docke v1.4'), 'version label missing from footer');
+    assert.ok(text.includes('Docke v1.5'), 'version label missing from footer');
     const titleNode = json.components[0];
     const title = titleNode.content || titleNode.components?.[0]?.content || '';
     assert.ok(title.startsWith('## '), 'title must be a heading');
@@ -598,7 +598,7 @@ async function main() {
     assert.strictEqual(json.components[1].spacing, 2, 'the header divider must use Large spacing');
     const check = ui.validateCard(json);
     assert.ok(check.componentsOk && check.textOk);
-    assert.ok(JSON.stringify(json).includes('Docke v1.4'));
+    assert.ok(JSON.stringify(json).includes('Docke v1.5'));
   });
 
   await test('v1.2 subtitle option renders a small header line under the title', async () => {
@@ -1521,7 +1521,7 @@ async function main() {
     assert.ok(JSON.stringify(payloads[0]).includes('Other_Server_hiii'), 'the result card must show the new name');
   });
 
-  await test('presence rotates between "Docke Working In Your Job" and the server count', async () => {
+  await test('presence rotates through duty, server count and the official server', async () => {
     const presence = require('../src/systems/presence');
     presence._internal.reset();
     const sent = [];
@@ -1531,14 +1531,23 @@ async function main() {
     };
     presence.setClient(client);
     presence._internal.setIdleIndex(0);
-    assert.strictEqual(presence.idleText(), 'Docke Working In Your Job');
+    assert.strictEqual(presence.idleText(), 'Docke On Duty • Keeping Your Server Safe');
     presence._internal.setIdleIndex(1);
-    assert.strictEqual(presence.idleText(), 'Docke Run In: 3');
+    assert.strictEqual(presence.idleText(), 'Docke Guarding 3 Servers');
+    presence._internal.setIdleIndex(2);
+    assert.strictEqual(presence.idleText(), 'Official Server: dsc.gg/dockedock');
+    const phases = presence.idlePhases();
+    assert.strictEqual(phases.length, 3, 'three status phases');
+    assert.ok(phases.every(phase => phase.text.length > 0 && phase.text.length <= 128), 'status texts fit Discord limits');
+    assert.strictEqual(phases.reduce((sum, phase) => sum + phase.ms, 0), 60000, 'one full rotation fits within the 60 s rate window');
     presence.restoreIdlePresence();
     assert.strictEqual(sent.length, 1);
-    assert.strictEqual(sent[0].activities[0].state, 'Docke Run In: 3');
+    assert.strictEqual(sent[0].activities[0].state, 'Official Server: dsc.gg/dockedock');
     assert.strictEqual(sent[0].activities[0].name, 'Custom Status');
     assert.strictEqual(sent[0].activities[0].type, 4);
+    // Singular server wording.
+    presence.setClient({ ...client, guilds: { cache: new Map([['only', {}]]) } });
+    assert.strictEqual(presence.serversText(), 'Docke Guarding 1 Server');
     presence._internal.reset();
   });
 
@@ -1555,7 +1564,7 @@ async function main() {
     presence.restoreIdlePresence();
     presence._internal.setIdleIndex(1);
     presence.refreshIdlePresence();
-    assert.deepStrictEqual(states, ['Docke Working In Your Job', 'Docke Run In: 1']);
+    assert.deepStrictEqual(states, ['Docke On Duty • Keeping Your Server Safe', 'Docke Guarding 1 Server']);
     assert.ok(!states.some(state => /Think/i.test(state)), 'thinking text must not be sent to the bot status');
     assert.strictEqual(presence.beginThinking, undefined, 'beginThinking was removed from the presence system');
     presence._internal.reset();
@@ -2039,8 +2048,261 @@ async function main() {
     icons.setIcon('shield', '123456789012345678');
     assert.strictEqual(icons.icon('shield'), '<:DockeShield:123456789012345678>');
     const withIcon = JSON.stringify(ui.card({ type: 'info', title: 'Docke Trap Room', icon: 'shield', body: 'x' }).toJSON());
-    assert.ok(withIcon.includes('<:DockeShield:123456789012345678>'), 'uploaded icon must be used in the title');
+    assert.ok(withIcon.includes('<:DockeShield:123456789012345678>'), 'uploaded icon must be used in the description');
     icons.resetIcons();
+  });
+
+  // ------------------------------------------------------------ v1.5: branding + .say + status
+  await test('v1.5: titles only carry the Docke emoji; other icons live in the description', async () => {
+    const icons = require('../src/utils/icons');
+    const ui = require('../src/utils/ui');
+    icons.resetIcons();
+    icons.setIcon('shield', '111111111111111111');
+    icons.setIcon('trash', '222222222222222222');
+    for (const key of ['shield', 'trash', 'deny', 'stats', 'safe']) {
+      const built = ui.card({ type: 'info', title: 'Docke Test', icon: key, body: '> Line', blocks: ['**Block**'] }).toJSON();
+      const titleNode = built.components[0];
+      const title = titleNode.content || titleNode.components?.[0]?.content || '';
+      assert.ok(title.startsWith('## '), 'title must be a heading');
+      // Exactly one custom emoji in the title: the Docke emoji.
+      const emojisInTitle = title.match(/<a?:[A-Za-z0-9_]+:\d+>/g) || [];
+      assert.strictEqual(emojisInTitle.length, 1, `title must contain only the Docke emoji (got ${title})`);
+      assert.ok(emojisInTitle[0].startsWith('<:Docke:'), 'the title emoji must be the Docke emoji');
+      const desc = JSON.stringify(built).split('## ')[1] || '';
+      if (icons.icon(key)) {
+        assert.ok(desc.includes(icons.icon(key)), `${key} icon must appear in the description`);
+      }
+    }
+    // Even a caller that passes the old icon arg never gets a second title emoji.
+    const straight = ui.titleText('Docke Help', 'shield', 'g');
+    assert.strictEqual((straight.match(/<a?:[A-Za-z0-9_]+:\d+>/g) || []).length, 1, 'titleText must never add a second emoji');
+    icons.resetIcons();
+  });
+
+  await test('v1.5: .say modal has exactly two textboxes (title + description)', async () => {
+    const say = require('../src/systems/say');
+    const modal = say.buildSayModal('500000000000000001').toJSON();
+    assert.ok(modal.custom_id.startsWith('say:modal:'), `custom_id ${modal.custom_id}`);
+    const inputs = [];
+    for (const row of modal.components) for (const comp of row.components) inputs.push(comp);
+    assert.strictEqual(inputs.length, 2, 'the .say modal must have two textboxes');
+    assert.strictEqual(inputs[0].custom_id, 'say_title');
+    assert.strictEqual(inputs[0].label, 'Title');
+    assert.strictEqual(inputs[0].style, 1, 'title is a short textbox');
+    assert.strictEqual(inputs[0].required, true);
+    assert.strictEqual(inputs[1].custom_id, 'say_description');
+    assert.strictEqual(inputs[1].label, 'Description');
+    assert.strictEqual(inputs[1].style, 2, 'description is a paragraph textbox');
+    assert.strictEqual(inputs[1].required, true);
+  });
+
+  await test('v1.5: .say owner message card shows the owner, the link and only the Docke title emoji', async () => {
+    const say = require('../src/systems/say');
+    const icons = require('../src/utils/icons');
+    icons.resetIcons();
+    icons.setIcon('shield', '333333333333333333');
+    const built = say.buildOwnerMessageCard({
+      title: 'Server Update',
+      description: 'Hello members, please read the rules.',
+      ownerName: 'OwnerName',
+      ownerAvatar: 'https://cdn.discordapp.com/avatars/1/a.png',
+      guildId: 'g1',
+    }).toJSON();
+    const title = built.components[0].content || built.components[0].components?.[0]?.content || '';
+    assert.ok(title.includes('Server Update'), 'the administrator title must be used');
+    const titleEmojis = title.match(/<a?:[A-Za-z0-9_]+:\d+>/g) || [];
+    assert.strictEqual(titleEmojis.length, 1, 'only the Docke emoji belongs in the title');
+    assert.ok(titleEmojis[0].startsWith('<:Docke:'));
+    const text = JSON.stringify(built);
+    assert.ok(text.includes('Hello members, please read the rules.'), 'description must be shown');
+    assert.ok(text.includes('OwnerName'), 'owner signature must be shown');
+    assert.ok(text.includes('https://dsc.gg/dockedock'), 'the official server link must be shown');
+    assert.ok(built.components[0].accessory?.media?.url === 'https://cdn.discordapp.com/avatars/1/a.png', 'the owner avatar is the thumbnail');
+    assert.ok(!text.includes('DockeShield') || text.includes('<:DockeShield:333333333333333333>'));
+  });
+
+  await test('v1.5: .say modal submit ACKs first, posts the owner message once, and rejects non-admins', async () => {
+    const say = require('../src/systems/say');
+    const { PermissionFlagsBits } = require('discord.js');
+    const sentMessages = [];
+    const channel = {
+      id: 'chan-say',
+      send: async payload => {
+        sentMessages.push(payload);
+        return { id: 'posted-1' };
+      },
+      messages: { fetch: async () => null },
+    };
+    const guild = {
+      id: 'g-say',
+      name: 'Say Server',
+      ownerId: 'owner-1',
+      members: {
+        cache: new Map([['owner-1', { user: { username: 'BigBoss', displayAvatarURL: () => 'https://cdn.discordapp.com/e.png' } }]]),
+        me: { id: 'bot1', permissions: { has: () => true } },
+      },
+      channels: { cache: new Map([['chan-say', channel]]), fetch: async () => channel },
+      roles: { cache: new Map() },
+    };
+    const events = [];
+    const makeInteraction = (overrides = {}) => {
+      const ix = {
+        guild,
+        guildId: guild.id,
+        channel,
+        channelId: channel.id,
+        user: { id: 'admin-1', username: 'admin' },
+        member: { id: 'admin-1', permissions: { has: flag => flag === PermissionFlagsBits.Administrator } },
+        memberPermissions: { has: flag => flag === PermissionFlagsBits.Administrator },
+        isFromMessage: () => false,
+        fields: {
+          getTextInputValue: id => (id === 'say_title' ? 'Welcome' : 'Please read the rules and enjoy your stay.'),
+        },
+        reply: async payload => {
+          events.push({ type: 'reply', payload });
+          ix.replied = true;
+        },
+        deferReply: async opts => {
+          events.push({ type: 'deferReply', opts });
+          ix.deferred = true;
+        },
+        editReply: async payload => {
+          events.push({ type: 'editReply', payload });
+        },
+        followUp: async payload => {
+          events.push({ type: 'followUp', payload });
+        },
+        ...overrides,
+      };
+      return ix;
+    };
+    const ix = makeInteraction();
+    await say._internal.handleSayModal(ix, { action: 'modal', rest: ['chan-say'] });
+    const ackIndex = events.findIndex(e => e.type === 'reply' && (e.payload.flags & 64));
+    assert.ok(ackIndex >= 0, 'the modal must be acknowledged first with an ephemeral reply');
+    assert.strictEqual(sentMessages.length, 1, 'exactly one owner message must be posted');
+    const posted = JSON.stringify(sentMessages[0]);
+    assert.ok(posted.includes('Welcome'), 'the title must be posted');
+    assert.ok(posted.includes('Please read the rules'), 'the description must be posted');
+    assert.ok(posted.includes('BigBoss'), 'the message must speak as the server owner');
+    assert.ok(posted.includes('https://dsc.gg/dockedock'), 'the official link must be in the owner message');
+    assert.ok(events.some(e => e.type === 'editReply'), 'the ephemeral ACK card is edited with the result');
+
+    // Another administrator title with emoji characters gets only the Docke title emoji.
+    const postedTitle = JSON.stringify(sentMessages[0]).match(/## ([^"]+)/);
+    assert.ok(postedTitle && (postedTitle[1].match(/<a?:[A-Za-z0-9_]+:\d+>/g) || []).length <= 1);
+
+    // Non-administrator: nothing is posted, an ephemeral error explains why.
+    const denied = [];
+    const notAdmin = makeInteraction({
+      memberPermissions: { has: () => false },
+      member: { id: 'member-1', permissions: { has: () => false } },
+      reply: async payload => denied.push(payload),
+    });
+    await say._internal.handleSayModal(notAdmin, { action: 'modal', rest: ['chan-say'] });
+    assert.strictEqual(sentMessages.length, 1, 'non-admins must never post owner messages');
+    assert.strictEqual(denied.length, 1, 'non-admins get an ephemeral error');
+    assert.ok(denied[0].flags & 64, 'the error must be ephemeral');
+    assert.ok(JSON.stringify(denied[0]).includes('Administrator'));
+
+    // Empty textboxes are rejected with a clear message.
+    const emptyEvents = [];
+    const emptyIx = makeInteraction({
+      fields: { getTextInputValue: id => (id === 'say_title' ? '' : 'body only') },
+      reply: async payload => emptyEvents.push(payload),
+    });
+    await say._internal.handleSayModal(emptyIx, { action: 'modal', rest: ['chan-say'] });
+    assert.strictEqual(sentMessages.length, 1, 'an empty title must not post');
+    assert.ok(JSON.stringify(emptyEvents[0]).includes('Title'), 'the error must name the Title textbox');
+  });
+
+  await test('v1.5: .say command requires Administrator and replies with the panel', async () => {
+    const commands = require('../src/systems/commands');
+    const { PermissionFlagsBits } = require('discord.js');
+    const cmd = commands.getCommand('say');
+    assert.ok(cmd, '.say must be loaded');
+    assert.ok(cmd.permissions.includes('Administrator'), '.say must require Administrator');
+    assert.ok(cmd.description.toLowerCase().includes('owner'), '.say must describe the owner message');
+    const payloads = [];
+    const channel = { id: 'c-say', send: async () => ({ id: 'm' }), permissionsFor: () => ({ has: () => true }) };
+    const guild = {
+      id: 'g-say2', name: 'Say Guild', ownerId: 'ow',
+      members: { me: { id: 'bot1', permissions: { has: () => true } } },
+      channels: { cache: new Map([['c-say', channel]]), fetch: async () => channel },
+      roles: { cache: new Map() },
+    };
+    const mkCtx = perms => ({
+      client: { user: { id: 'bot1' }, guilds: { cache: new Map() } },
+      guild, member: { id: 'm1', permissions: { has: perms } },
+      channel, author: { id: 'm1' }, prefix: '.', command: cmd,
+      rawArgs: '', args: [], isOwner: false,
+      reply: async c => { payloads.push(c); return { id: 'x' }; },
+    });
+    await cmd.execute(mkCtx(flag => flag === PermissionFlagsBits.Administrator));
+    assert.strictEqual(payloads.length, 1, 'the command must reply with the panel');
+    const text = JSON.stringify(payloads[0].toJSON());
+    assert.ok(text.includes('Docke Say'), 'panel title');
+    assert.ok(text.includes('say:open:c-say'), 'panel must have the button that opens the modal');
+    assert.ok(text.includes('Write Owner Message'));
+    assert.ok(text.includes('https://dsc.gg/dockedock'), 'panel must show the official link');
+    await assert.rejects(() => cmd.execute(mkCtx(() => false)), /Administrator/, 'members must be refused');
+  });
+
+  await test('v1.5: .say panel button opens the two-textbox modal', async () => {
+    const say = require('../src/systems/say');
+    const { PermissionFlagsBits } = require('discord.js');
+    let modal = null;
+    const interaction = {
+      user: { id: 'a1' },
+      member: { id: 'a1', permissions: { has: f => f === PermissionFlagsBits.Administrator } },
+      memberPermissions: { has: f => f === PermissionFlagsBits.Administrator },
+      showModal: async m => { modal = m; },
+    };
+    await say._internal.handleSayOpen(interaction, { action: 'open', rest: ['chan-9'] });
+    assert.ok(modal, 'the button must open the modal');
+    assert.strictEqual(modal.toJSON().custom_id, 'say:modal:chan-9', 'the target channel must travel in the modal id');
+    assert.strictEqual(modal.toJSON().components.length, 2, 'two textbox rows');
+    // A non-admin pressing the button gets a UserError.
+    const bad = { user: { id: 'u' }, member: { id: 'u', permissions: { has: () => false } }, memberPermissions: { has: () => false }, showModal: async () => { throw new Error('must not open'); } };
+    await assert.rejects(() => say._internal.handleSayOpen(bad, { action: 'open', rest: ['c'] }), /Administrator/);
+  });
+
+  await test('v1.5: official server link is dsc.gg/dockedock everywhere', async () => {
+    const links = require('../src/utils/links');
+    assert.strictEqual(links.OFFICIAL_INVITE_URL, 'https://dsc.gg/dockedock');
+    assert.strictEqual(links.OFFICIAL_INVITE_LABEL, 'dsc.gg/dockedock');
+    const presence = require('../src/systems/presence');
+    assert.ok(presence.idlePhases().some(p => p.text.includes('dsc.gg/dockedock')), 'status rotation must include the official link');
+  });
+
+  await test('v1.5: botinfo and help show the official server link', async () => {
+    const commands = require('../src/systems/commands');
+    const guild = {
+      id: 'g-link', name: 'Link Server', ownerId: 'o', memberCount: 2, premiumTier: 0,
+      roles: { cache: new Map() }, channels: { cache: new Map() }, emojis: { cache: new Map() },
+      members: { me: { id: 'bot1', permissions: { has: () => true } } },
+    };
+    const channel = { id: 'c1', send: async () => ({ id: 'm' }) };
+    for (const name of ['botinfo', 'help']) {
+      const cmd = commands.getCommand(name);
+      const payloads = [];
+      const ctx = {
+        client: { user: { id: 'bot1', username: 'DockeDock', displayAvatarURL: () => 'https://cdn.discordapp.com/e.png' }, guilds: { cache: new Map() }, uptime: 1000, ws: { ping: 1 } },
+        guild, member: { id: 'm', permissions: { has: () => true } }, channel, author: { id: 'm' }, prefix: '.', command: cmd,
+        rawArgs: '', args: [], isOwner: true, reply: async c => { payloads.push(c); return { id: 'x' }; },
+      };
+      // eslint-disable-next-line no-await-in-loop
+      await cmd.execute(ctx);
+      const text = JSON.stringify(payloads.map(p => p.toJSON()));
+      assert.ok(text.includes('dsc.gg/dockedock'), `${name} must show the official server link`);
+    }
+  });
+
+  await test('v1.5: .say is listed in the Server Management category', async () => {
+    const commands = require('../src/systems/commands');
+    const grouped = commands.getCommandsByCategory();
+    const list = grouped.get('Server Management') || [];
+    assert.ok(list.some(c => c.name === 'say'), '.say must be in Server Management');
   });
 
   await test('branding uploads the 3D Fluency icon set as application emojis (best effort)', async () => {
