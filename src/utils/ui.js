@@ -1,0 +1,361 @@
+'use strict';
+
+/**
+ * DockeDock Components V2 UI helpers.
+ *
+ * Every bot message is built as a Components V2 payload:
+ *   - Container (accent color = "embed color")
+ *   - Text Display (title, body, footer)
+ *   - Optional Section + Thumbnail, Media Gallery, Action Rows
+ *
+ * Branding rules enforced here:
+ *   - The custom Docke emoji appears only in the title, once, at the start.
+ *   - No other emoji is ever added by the UI helpers.
+ */
+
+const {
+  ContainerBuilder,
+  TextDisplayBuilder,
+  SeparatorBuilder,
+  SectionBuilder,
+  ThumbnailBuilder,
+  MediaGalleryBuilder,
+  MediaGalleryItemBuilder,
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  MessageFlags,
+  SeparatorSpacingSize,
+} = require('discord.js');
+
+const DOCKE_EMOJI_ID = '1582400428161630248';
+const DOCKE_EMOJI = `<:Docke:${DOCKE_EMOJI_ID}>`;
+const FOOTER_BRAND = 'DockeDock System';
+
+// 0 = unknown, 1 = available, -1 = unavailable. Defaults to available so the
+// branded title is used until the bot positively knows the emoji is missing.
+let emojiState = 0;
+
+function setDockeEmojiAvailable(available) {
+  emojiState = available ? 1 : -1;
+}
+
+function resetDockeEmojiAvailability() {
+  emojiState = 0;
+}
+
+function isDockeEmojiAvailable() {
+  return emojiState >= 0;
+}
+
+function titleText(title) {
+  const clean = String(title || 'DockeDock').replace(/\s+/g, ' ').trim().slice(0, 80) || 'DockeDock';
+  return isDockeEmojiAvailable() ? `## ${DOCKE_EMOJI} ${clean}` : `## ${clean}`;
+}
+
+const COLORS = {
+  success: 0x57f287, // green
+  error: 0xed4245, // red
+  warning: 0xfee75c, // amber / yellow
+  info: 0xe67e22, // dark orange
+  neutral: 0x95a5a6, // gray
+};
+
+const DEFAULT_TITLES = {
+  success: 'Docke Finished',
+  error: 'Docke Error',
+  warning: 'Docke Warning',
+  info: 'Docke Info',
+  neutral: 'DockeDock',
+};
+
+const MAX_TEXT_BUDGET = 3900; // Discord limit is 4000 across all text displays
+const MAX_COMPONENTS = 40; // Discord limit for Components V2 messages
+
+/**
+ * Escape user-supplied text so it cannot ping anyone or break markdown.
+ */
+function escapeText(input, maxLength = 1024) {
+  if (input === undefined || input === null) return '';
+  let text = String(input);
+  // Remove control characters except newlines and tabs.
+  // eslint-disable-next-line no-control-regex
+  text = text.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
+  // Neutralise mentions without changing how the text reads.
+  text = text.replace(/@(everyone|here)/gi, '@\u200b$1');
+  text = text.replace(/<(@[!&]?|#|:|a:|t:)/g, '<\u200b$1');
+  text = text.replace(/```/g, '```\u200b');
+  text = text.replace(/`/g, '\u02cb');
+  if (text.length > maxLength) {
+    text = `${text.slice(0, Math.max(0, maxLength - 3))}...`;
+  }
+  return text;
+}
+
+function clampText(text, maxLength) {
+  const value = String(text ?? '');
+  if (value.length <= maxLength) return value;
+  return `${value.slice(0, Math.max(0, maxLength - 3))}...`;
+}
+
+/**
+ * Build a bullet list from strings, truncating lines so the block stays within
+ * the given character budget. Adds a trailing "... and N more" line when needed.
+ */
+function bulletList(lines, options = {}) {
+  const maxChars = options.maxChars ?? 1500;
+  const empty = options.empty ?? 'None';
+  const bullet = options.bullet ?? '-';
+  const items = (lines || []).filter(line => line !== undefined && line !== null && String(line).length > 0);
+  if (!items.length) return empty;
+  const out = [];
+  let used = 0;
+  for (let i = 0; i < items.length; i += 1) {
+    const raw = `- ${String(items[i]).replace(/\n+/g, ' ')}`;
+    const line = clampText(raw, 300);
+    const remaining = items.length - i - 1;
+    const reserve = remaining > 0 ? `\n- ... and ${remaining} more`.length : 0;
+    if (used + line.length + 1 + reserve > maxChars) {
+      out.push(`- ... and ${items.length - i} more`);
+      break;
+    }
+    out.push(line);
+    used += line.length + 1;
+  }
+  void bullet;
+  return out.join('\n');
+}
+
+function timestampMarkup(date = new Date()) {
+  const seconds = Math.floor(new Date(date).getTime() / 1000);
+  return `<t:${seconds}:f>`;
+}
+
+function countComponents(node) {
+  if (!node || typeof node !== 'object') return 0;
+  let count = 1;
+  if (Array.isArray(node.components)) {
+    for (const child of node.components) count += countComponents(child);
+  }
+  if (node.accessory) count += countComponents(node.accessory);
+  if (Array.isArray(node.items)) {
+    count += node.items.length; // media gallery items count as components
+  }
+  return count;
+}
+
+function collectText(node, out = []) {
+  if (!node || typeof node !== 'object') return out;
+  if (typeof node.content === 'string') out.push(node.content);
+  if (Array.isArray(node.components)) {
+    for (const child of node.components) collectText(child, out);
+  }
+  if (node.accessory) collectText(node.accessory, out);
+  return out;
+}
+
+function validateCard(card) {
+  const json = typeof card.toJSON === 'function' ? card.toJSON() : card;
+  const components = countComponents(json);
+  const textLength = collectText(json).join('').length;
+  return {
+    components,
+    textLength,
+    componentsOk: components <= MAX_COMPONENTS,
+    textOk: textLength <= 4000,
+  };
+}
+
+/**
+ * Create a branded Components V2 card.
+ *
+ * @param {object} options
+ * @param {'success'|'error'|'warning'|'info'|'neutral'} [options.type]
+ * @param {string} [options.title]
+ * @param {string} [options.body]
+ * @param {string[]} [options.blocks] extra text display blocks (already formatted)
+ * @param {string|{url:string, description?:string}} [options.thumbnail]
+ * @param {Array<string|{url:string, description?:string}>} [options.media]
+ * @param {Array} [options.rows] ActionRowBuilder instances
+ * @param {boolean} [options.timestamp]
+ * @param {string|false} [options.footer]
+ * @param {number} [options.accentColor]
+ * @returns {ContainerBuilder}
+ */
+function card(options = {}) {
+  const type = options.type && COLORS[options.type] !== undefined ? options.type : 'info';
+  const title = options.title || DEFAULT_TITLES[type];
+  const accentColor = typeof options.accentColor === 'number' ? options.accentColor : COLORS[type];
+
+  const container = new ContainerBuilder().setAccentColor(accentColor);
+
+  const titleComponent = new TextDisplayBuilder().setContent(titleText(title));
+
+  const thumbnail = normalizeMedia(options.thumbnail);
+  if (thumbnail) {
+    const section = new SectionBuilder()
+      .addTextDisplayComponents(titleComponent)
+      .setThumbnailAccessory(
+        new ThumbnailBuilder().setURL(thumbnail.url).setDescription(thumbnail.description || 'Thumbnail'),
+      );
+    container.addSectionComponents(section);
+  } else {
+    container.addTextDisplayComponents(titleComponent);
+  }
+
+  container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
+
+  const bodyBlocks = [];
+  if (options.body !== undefined && options.body !== null && String(options.body).length) {
+    bodyBlocks.push(String(options.body));
+  }
+  if (Array.isArray(options.blocks)) {
+    for (const block of options.blocks) {
+      if (block !== undefined && block !== null && String(block).length) bodyBlocks.push(String(block));
+    }
+  }
+
+  // Clamp text blocks to the shared Components V2 text budget.
+  const footerEnabled = options.footer !== false;
+  const footerText = typeof options.footer === 'string' ? options.footer : FOOTER_BRAND;
+  const footerLine = footerEnabled
+    ? `-# ${footerText}${options.timestamp ? ` • ${timestampMarkup()}` : ''}`
+    : '';
+  const reserved = titleComponent.data.content.length + footerLine.length + 40;
+  let budget = Math.max(200, MAX_TEXT_BUDGET - reserved);
+
+  for (const block of bodyBlocks) {
+    if (budget <= 0) break;
+    const clamped = clampText(block, Math.max(40, budget));
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(clamped));
+    budget -= clamped.length + 8;
+    container.addSeparatorComponents(new SeparatorBuilder().setDivider(false).setSpacing(SeparatorSpacingSize.Small));
+  }
+
+  const mediaItems = normalizeMediaList(options.media);
+  if (mediaItems.length) {
+    const gallery = new MediaGalleryBuilder();
+    for (const item of mediaItems.slice(0, 10)) {
+      gallery.addItems(
+        new MediaGalleryItemBuilder()
+          .setURL(item.url)
+          .setDescription(item.description || 'Image'),
+      );
+    }
+    container.addMediaGalleryComponents(gallery);
+  }
+
+  if (Array.isArray(options.rows) && options.rows.length) {
+    for (const row of options.rows) {
+      if (row) container.addActionRowComponents(row);
+    }
+  }
+
+  if (footerLine) {
+    container.addSeparatorComponents(new SeparatorBuilder().setDivider(false).setSpacing(SeparatorSpacingSize.Small));
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(footerLine));
+  }
+
+  return container;
+}
+
+function normalizeMedia(item) {
+  if (!item) return null;
+  if (typeof item === 'string') return { url: item, description: undefined };
+  if (typeof item === 'object' && typeof item.url === 'string' && /^https?:\/\//i.test(item.url)) {
+    return { url: item.url, description: item.description };
+  }
+  return null;
+}
+
+function normalizeMediaList(list) {
+  if (!Array.isArray(list)) return [];
+  return list.map(normalizeMedia).filter(Boolean);
+}
+
+function payloadFromCard(cardOrCards, options = {}) {
+  const cards = Array.isArray(cardOrCards) ? cardOrCards : [cardOrCards];
+  let flags = MessageFlags.IsComponentsV2;
+  if (options.ephemeral) flags |= MessageFlags.Ephemeral;
+  return {
+    components: cards,
+    flags,
+    allowedMentions: { parse: [], users: [], roles: [], repliedUser: false },
+  };
+}
+
+/** Ready-made status cards */
+function successCard(title, body, extra = {}) {
+  return card({ type: 'success', title: title || DEFAULT_TITLES.success, body, ...extra });
+}
+function errorCard(body, title, extra = {}) {
+  return card({ type: 'error', title: title || DEFAULT_TITLES.error, body, ...extra });
+}
+function warningCard(body, title, extra = {}) {
+  return card({ type: 'warning', title: title || DEFAULT_TITLES.warning, body, ...extra });
+}
+function infoCard(body, title, extra = {}) {
+  return card({ type: 'info', title: title || DEFAULT_TITLES.info, body, ...extra });
+}
+function neutralCard(body, title, extra = {}) {
+  return card({ type: 'neutral', title: title || DEFAULT_TITLES.neutral, body, ...extra });
+}
+
+/** Buttons (no emoji in labels, ever) */
+function button({ id, label, style = ButtonStyle.Secondary, disabled = false, url }) {
+  const builder = new ButtonBuilder().setLabel(label).setStyle(style);
+  if (url) {
+    builder.setURL(url);
+  } else {
+    builder.setCustomId(id);
+  }
+  if (disabled) builder.setDisabled(true);
+  return builder;
+}
+
+function actionRow(...components) {
+  return new ActionRowBuilder().addComponents(...components);
+}
+
+function kvLines(pairs, options = {}) {
+  const maxChars = options.maxChars ?? 1500;
+  const lines = [];
+  for (const [label, value] of pairs) {
+    if (value === undefined || value === null || value === '') continue;
+    lines.push(`**${label}**\n${value}`);
+  }
+  return clampText(lines.join('\n\n'), maxChars);
+}
+
+module.exports = {
+  DOCKE_EMOJI,
+  DOCKE_EMOJI_ID,
+  FOOTER_BRAND,
+  COLORS,
+  DEFAULT_TITLES,
+  MAX_COMPONENTS,
+  MAX_TEXT_BUDGET,
+  setDockeEmojiAvailable,
+  resetDockeEmojiAvailability,
+  isDockeEmojiAvailable,
+  titleText,
+  escapeText,
+  clampText,
+  bulletList,
+  timestampMarkup,
+  countComponents,
+  collectText,
+  validateCard,
+  card,
+  payloadFromCard,
+  successCard,
+  errorCard,
+  warningCard,
+  infoCard,
+  neutralCard,
+  button,
+  actionRow,
+  kvLines,
+  ButtonStyle,
+  MessageFlags,
+};
