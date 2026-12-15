@@ -10,8 +10,6 @@ const config = require('../config');
 
 const log = createLogger('Ready');
 
-let sweeperStarted = false;
-
 module.exports = {
   name: 'clientReady',
   once: true,
@@ -43,12 +41,11 @@ module.exports = {
       log.debug('Docke emoji availability check failed', error);
     }
 
-    if (!sweeperStarted) {
-      sweeperStarted = true;
-      startSweeper();
-      startRoleManagerSweeper(client);
-      startRaidExpiryWatcher(client);
-    }
+    // Idempotent: each call replaces the previous interval and binds it to the
+    // current client (important after a watchdog reconnect creates a new client).
+    startSweeper();
+    startRoleManagerSweeper(client);
+    startRaidExpiryWatcher(client);
 
     log.info('DockeDock is ready. Prefix commands are active.');
   },

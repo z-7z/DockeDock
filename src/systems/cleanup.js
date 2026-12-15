@@ -1370,8 +1370,10 @@ async function startCleanup(ctx) {
   await logStarted(guild, session, ctx.member);
 }
 
+let sweeperTimer = null;
 function startSweeper() {
-  const timer = setInterval(() => {
+  if (sweeperTimer) clearInterval(sweeperTimer);
+  sweeperTimer = setInterval(() => {
     const now = Date.now();
     for (const session of [...sessions.values()]) {
       if (session.expiresAt <= now && !session.busy) {
@@ -1379,8 +1381,8 @@ function startSweeper() {
       }
     }
   }, 60 * 1000);
-  if (typeof timer.unref === 'function') timer.unref();
-  return timer;
+  if (typeof sweeperTimer.unref === 'function') sweeperTimer.unref();
+  return sweeperTimer;
 }
 
 registerNamespace('kill', {
