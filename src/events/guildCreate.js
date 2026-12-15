@@ -14,7 +14,7 @@ module.exports = {
     if (!guild) return;
     log.info(`Joined server ${guild.name}`, { guildId: guild.id, members: guild.memberCount });
 
-    // Refresh the idle text so "Docke Run In: N" reflects the new server count.
+    // Refresh the idle text so "Docke Guarding N Servers" reflects the new server count.
     refreshIdlePresence();
 
     // Application emojis work everywhere; when unavailable, try to upload the

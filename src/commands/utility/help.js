@@ -8,6 +8,7 @@ const {
 } = require('../../systems/commands');
 const { card, escapeText, kvLines } = require('../../utils/ui');
 const { UserError } = require('../../utils/errors');
+const { OFFICIAL_INVITE_URL } = require('../../utils/links');
 
 const CATEGORY_BLURB = {
   Moderation: 'keep the server clean and safe',
@@ -87,7 +88,10 @@ module.exports = {
         type: 'info',
         title: 'Docke Help',
         body: `> Overview of all **${total}** commands across **${order.length}** categories.`,
-        blocks,
+        blocks: [
+          ...blocks,
+          `-# Official Server: ${OFFICIAL_INVITE_URL}`,
+        ],
         timestamp: true,
       }),
     );

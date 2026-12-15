@@ -34,7 +34,7 @@ const { icon: getIconMark } = require('./icons');
 const DOCKE_EMOJI_ID = '1582400428161630248';
 const DOCKE_EMOJI = `<:Docke:${DOCKE_EMOJI_ID}>`;
 const FOOTER_BRAND = 'DockeDock System';
-const VERSION_LABEL = 'Docke v1.4';
+const VERSION_LABEL = 'Docke v1.5';
 
 // 0 = unknown, 1 = available, -1 = unavailable. Defaults to available so the
 // branded title is used until the bot positively knows the emoji is missing.
@@ -72,11 +72,28 @@ function isDockeEmojiAvailable() {
   return emojiState >= 0;
 }
 
+/**
+ * Card title line.
+ *
+ * v1.5 branding rule: card titles contain ONLY the Docke emoji. No other emoji
+ * is ever placed in a title — the 3D Fluency icons are rendered inside the
+ * description (body) instead. `iconKey`/`guildId` are accepted for backwards
+ * compatibility with older callers but are intentionally ignored here.
+ */
 function titleText(title, iconKey, guildId) {
+  void iconKey;
+  void guildId;
   const clean = String(title || 'DockeDock').replace(/\s+/g, ' ').trim().slice(0, 80) || 'DockeDock';
-  const mark = iconKey ? getIconMark(iconKey, guildId) : '';
-  const suffix = mark ? `${mark} ${clean}` : clean;
-  return isDockeEmojiAvailable() ? `## ${activeEmoji} ${suffix}` : `## ${suffix}`;
+  return isDockeEmojiAvailable() ? `## ${activeEmoji} ${clean}` : `## ${clean}`;
+}
+
+/** Put an icon mark at the start of a description line. */
+function withIconMark(block, mark) {
+  const text = String(block ?? '');
+  if (!mark) return text;
+  if (text.startsWith('> ')) return `> ${mark} ${text.slice(2)}`;
+  if (text.startsWith('>')) return `> ${mark} ${text.slice(1).trimStart()}`;
+  return `${mark} ${text}`;
 }
 
 // One unified brand color for every card: the Docke yellow (#FFD427).
@@ -203,7 +220,8 @@ function validateCard(card) {
  * @param {object} options
  * @param {'success'|'error'|'warning'|'info'|'neutral'} [options.type]
  * @param {string} [options.title]
- * @param {string} [options.icon] 3D Fluency icon key (shield, deny, trash, stats, safe)
+ * @param {string} [options.icon] 3D Fluency icon key (shield, deny, trash, stats, safe).
+ *   Shown inside the description — never in the title (v1.5 rule).
  * @param {string} [options.iconGuild] guild id for a guild-uploaded icon (fallback)
  * @param {string} [options.body]
  * @param {string[]} [options.blocks] extra text display blocks (already formatted)
@@ -230,8 +248,9 @@ function card(options = {}) {
   const container = new ContainerBuilder();
   if (accentColor !== null) container.setAccentColor(accentColor);
 
-  // v1.4: optional 3D Fluency icon next to the title (after the Docke mark).
-  const titleComponent = new TextDisplayBuilder().setContent(titleText(title, options.icon, options.iconGuild));
+  // v1.5: titles carry ONLY the Docke emoji. The optional 3D Fluency icon is
+  // rendered inside the description instead (see below).
+  const titleComponent = new TextDisplayBuilder().setContent(titleText(title));
 
   const thumbnail = normalizeMedia(options.thumbnail);
   if (thumbnail) {
@@ -258,6 +277,15 @@ function card(options = {}) {
     for (const block of options.blocks) {
       if (block !== undefined && block !== null && String(block).length) bodyBlocks.push(String(block));
     }
+  }
+
+  // v1.5: the requested 3D Fluency icon is placed at the start of the
+  // description (never in the title). If the card has no description yet, the
+  // icon becomes its own description line.
+  const iconMark = options.icon ? getIconMark(options.icon, options.iconGuild) : '';
+  if (iconMark) {
+    if (bodyBlocks.length) bodyBlocks[0] = withIconMark(bodyBlocks[0], iconMark);
+    else bodyBlocks.push(iconMark);
   }
 
   const mediaItems = normalizeMediaList(options.media);
@@ -462,6 +490,7 @@ module.exports = {
   resetDockeEmojiAvailability,
   isDockeEmojiAvailable,
   titleText,
+  withIconMark,
   escapeText,
   clampText,
   bulletList,
