@@ -89,8 +89,10 @@ Set these in Railway **Variables** (or a local `.env` copied from `.env.example`
 | `DISCORD_TOKEN` | Yes | Bot token from the Developer Portal. |
 | `PREFIX` | No | Command prefix. Default `.`. |
 | `OWNER_ID` | No | Your Discord user ID; bypasses command cooldowns. |
-| `NSFW_API_KEY` | No | Image moderation API key (DeepAI-compatible). Empty disables image moderation. |
-| `NSFW_API_URL` | No | Default `https://api.deepai.org/api/nsfw-detector`. |
+| `SIGHTENGINE_API_USER` | No | Sightengine API user from https://dashboard.sightengine.com/api-credentials. Empty disables image moderation. |
+| `SIGHTENGINE_API_SECRET` | No | Sightengine API secret. Required together with `SIGHTENGINE_API_USER`. |
+| `SIGHTENGINE_MODEL` | No | Sightengine model. Default `nudity-2.1`. |
+| `NSFW_API_URL` | No | Default `https://api.sightengine.com/1.0/check.json`. |
 | `NSFW_HIGH_THRESHOLD` | No | Automatic deletion threshold. Default `0.85`. |
 | `NSFW_REVIEW_THRESHOLD` | No | Review threshold. Default `0.5`. |
 | `DATABASE_PATH` | No | Override SQLite path. Railway uses `/data/dockedock.sqlite` automatically when `/data` exists. |
@@ -117,13 +119,16 @@ npm start
 
 ## Image moderation
 
-Image moderation is opt-in per server (`.nsfw on`) and requires `NSFW_API_KEY`. The bot:
+Image moderation is opt-in per server (`.nsfw on`) and requires Sightengine credentials (`SIGHTENGINE_API_USER` and `SIGHTENGINE_API_SECRET` from <https://dashboard.sightengine.com/api-credentials>). The bot:
 
 - Downloads images from attachments and image URLs safely (public hosts only, size cap, content-type check).
-- Sends them to the configured classifier and reads a 0–1 NSFW score.
-- Score at or above `NSFW_HIGH_THRESHOLD`: deletes the message and logs the action.
+- Sends each image to Sightengine `POST https://api.sightengine.com/1.0/check.json` with model `nudity-2.1` (`media`, `models`, `api_user`, `api_secret`).
+- Reads the explicit intensity classes (`sexual_activity`, `sexual_display`, `erotica`) and uses the highest of them as the moderation score. Suggestive classes (swimwear, cleavage, very_suggestive, ...) are logged for context but never trigger deletion on their own.
+- Score at or above `NSFW_HIGH_THRESHOLD`: deletes the message and logs the action with class breakdown.
 - Score between `NSFW_REVIEW_THRESHOLD` and `NSFW_HIGH_THRESHOLD`: posts a review card to the configured review channel with **Delete Message** and **Allow Message** buttons for moderators with Manage Messages.
-- API failures or missing configuration never delete anything; the image is left untouched and the failure is logged.
+- API failures (bad credentials, quota/usage limit, network, 5xx) or missing configuration never delete anything; the image is left untouched and the failure is logged once per 5 minutes per server. Rate limiting (HTTP 429 / `usage_limit`) pauses calls for 30 seconds.
+
+Sightengine free accounts include a monthly operation quota; check the plan on the dashboard if moderation stops responding.
 
 ## Persistence
 

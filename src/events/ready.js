@@ -26,11 +26,15 @@ module.exports = {
       env: config.nodeEnv,
     });
 
-    // Image moderation status summary (never log the key itself).
-    if (config.nsfwApiKey) {
-      log.info('Image moderation API key detected; image moderation can be enabled per server');
+    // Image moderation status summary (never log credentials).
+    if (config.sightengineUser && config.sightengineSecret) {
+      log.info('Sightengine credentials detected; image moderation can be enabled per server', {
+        model: config.sightengineModel,
+      });
+    } else if (config.sightengineUser || config.sightengineSecret) {
+      log.warn('Only one Sightengine credential is set; both SIGHTENGINE_API_USER and SIGHTENGINE_API_SECRET are required. Image moderation is disabled');
     } else {
-      log.warn('NSFW_API_KEY is not set; image moderation is disabled (no images will be deleted)');
+      log.warn('Sightengine credentials are not set; image moderation is disabled (no images will be deleted)');
     }
 
     try {

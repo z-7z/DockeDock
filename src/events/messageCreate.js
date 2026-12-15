@@ -131,7 +131,7 @@ module.exports = {
         if (deleted) return;
       }
 
-      // 3. Optional image moderation (does nothing without NSFW_API_KEY).
+      // 3. Optional image moderation (does nothing without Sightengine credentials).
       await moderateMessage(message);
     } catch (error) {
       log.error('messageCreate handler failed', error);
