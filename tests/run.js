@@ -548,7 +548,7 @@ async function main() {
     const json = ui.card({ type: 'info', title: 'Docke Help', body: 'Body', timestamp: true }).toJSON();
     const text = JSON.stringify(json);
     assert.ok(text.includes('DockeDock System'), 'footer brand missing');
-    assert.ok(text.includes('Docke v1.2'), 'version label missing from footer');
+    assert.ok(text.includes('Docke v1.3'), 'version label missing from footer');
     const titleNode = json.components[0];
     const title = titleNode.content || titleNode.components?.[0]?.content || '';
     assert.ok(title.startsWith('## '), 'title must be a heading');
@@ -597,7 +597,7 @@ async function main() {
     assert.strictEqual(json.components[1].spacing, 2, 'the header divider must use Large spacing');
     const check = ui.validateCard(json);
     assert.ok(check.componentsOk && check.textOk);
-    assert.ok(JSON.stringify(json).includes('Docke v1.2'));
+    assert.ok(JSON.stringify(json).includes('Docke v1.3'));
   });
 
   await test('v1.2 subtitle option renders a small header line under the title', async () => {
@@ -954,7 +954,7 @@ async function main() {
     db.removeTempBan(guildId, 'u6');
   });
 
-  await test('traps panel renders buttons for the three traps and config', async () => {
+  await test('traps panel uses one dropdown for every trap and setting', async () => {
     const traps = require('../src/systems/traps');
     const guild = { id: 'g-panel', name: 'Panel Server' };
     const built = traps.renderTrapPanel(guild, '> notice');
@@ -963,12 +963,333 @@ async function main() {
     assert.ok(text.includes('A spams trap'));
     assert.ok(text.includes('A mrbest trap'));
     assert.ok(text.includes('A hackers trap'));
-    assert.ok(text.includes('traps:roomname'));
-    assert.ok(text.includes('traps:duration'));
-    assert.ok(text.includes('traps:tempbans'));
+    // v1.3: all six actions live in a single select menu.
+    assert.ok(text.includes('traps:action'), 'the panel must contain the action dropdown');
+    const rows = json.components.filter(node => node.type === 1);
+    const menus = rows.flatMap(row => row.components.filter(c => c.type === 3));
+    assert.strictEqual(menus.length, 1, 'exactly one select menu must be rendered');
+    const values = menus[0].options.map(option => option.value);
+    for (const value of ['spam', 'mrbest', 'hackers', 'roomname', 'duration', 'tempbans']) {
+      assert.ok(values.includes(value), `dropdown is missing the ${value} option`);
+    }
+    const buttons = rows.flatMap(row => row.components.filter(c => c.type === 2));
+    assert.ok(buttons.length <= 2, 'the panel must stay compact (at most two buttons)');
+    assert.ok(text.includes('traps:refresh'));
     const check = ui.validateCard(json);
     assert.ok(check.componentsOk, `components ${check.components}`);
     assert.ok(check.textOk, `text ${check.textLength}`);
+  });
+
+  await test('select menu helper builds valid Components V2 dropdowns', async () => {
+    const ui = require('../src/utils/ui');
+    const { StringSelectMenuBuilder } = require('discord.js');
+    const menu = ui.select({
+      id: 'demo:action',
+      placeholder: 'Pick one',
+      options: [
+        { label: 'First', value: 'a', description: 'The first option' },
+        { label: 'Second', value: 'b', default: true },
+      ],
+    });
+    assert.ok(menu instanceof StringSelectMenuBuilder);
+    const row = ui.actionRow(menu);
+    const built = ui.card({ type: 'info', title: 'Docke Demo', rows: [row] });
+    const json = built.toJSON();
+    const actionRows = json.components.filter(node => node.type === 1);
+    assert.strictEqual(actionRows.length, 1);
+    assert.strictEqual(actionRows[0].components[0].type, 3);
+    assert.strictEqual(actionRows[0].components[0].custom_id, 'demo:action');
+    assert.strictEqual(actionRows[0].components[0].options.length, 2);
+    assert.ok(ui.validateCard(json).componentsOk);
+    // Without options the menu is disabled with a placeholder instead of failing.
+    const empty = ui.select({ id: 'demo:empty', options: [] });
+    const emptyJson = empty.toJSON();
+    assert.strictEqual(emptyJson.disabled, true, 'an empty menu must be disabled');
+    assert.strictEqual(emptyJson.options[0].label, 'No options available');
+  });
+
+  await test('traps panel dropdown options route through the interaction router', async () => {
+    const traps = require('../src/systems/traps');
+    const settings = require('../src/systems/settings');
+    const { routeInteraction } = require('../src/systems/interactions');
+    const guildId = 'g-panel-select';
+    const guild = {
+      id: guildId,
+      name: 'Select Server',
+      ownerId: 'owner',
+      members: { me: { id: 'bot', permissions: { has: () => true, toArray: () => [] } } },
+      channels: { cache: new Map(), create: async () => ({ id: 'trap-chan', name: 'trap-room', setName: async () => {} }) },
+      roles: { cache: new Map() },
+    };
+    const calls = [];
+    const interaction = {
+      guild,
+      guildId,
+      channelId: 'c1',
+      customId: 'traps:action',
+      values: ['mrbest'],
+      user: { id: 'owner', username: 'owner' },
+      member: { id: 'owner', permissions: { has: () => true } },
+      message: { id: 'msg1' },
+      deferred: false,
+      replied: false,
+      isButton: () => false,
+      isAnySelectMenu: () => true,
+      isModalSubmit: () => false,
+      isRepliable: () => true,
+      deferUpdate: async () => {
+        calls.push('deferUpdate');
+        interaction.deferred = true;
+      },
+      editReply: async () => {
+        calls.push('editReply');
+      },
+      update: async () => calls.push('update'),
+      reply: async () => calls.push('reply'),
+      followUp: async () => calls.push('followUp'),
+    };
+    const handled = await routeInteraction(interaction);
+    assert.strictEqual(handled, true);
+    assert.strictEqual(calls[0], 'deferUpdate', 'the interaction must be acknowledged first');
+    assert.ok(calls.includes('editReply'), 'the panel must be painted after the ACK');
+    assert.strictEqual(settings.isTrapEnabled(guildId, 'mrbest'), true, 'the dropdown must toggle the trap');
+    traps._internal.reset();
+  });
+
+  await test('stale traps panel buttons still work through the router', async () => {
+    const traps = require('../src/systems/traps');
+    const settings = require('../src/systems/settings');
+    const { routeInteraction } = require('../src/systems/interactions');
+    const guildId = 'g-panel-legacy';
+    const guild = {
+      id: guildId,
+      name: 'Legacy Server',
+      ownerId: 'owner',
+      members: { me: { id: 'bot', permissions: { has: () => true, toArray: () => [] } } },
+      channels: { cache: new Map() },
+      roles: { cache: new Map() },
+    };
+    const calls = [];
+    const interaction = {
+      guild,
+      guildId,
+      channelId: 'c1',
+      customId: 'traps:hackers',
+      user: { id: 'owner', username: 'owner' },
+      member: { id: 'owner', permissions: { has: () => true } },
+      message: { id: 'msg1' },
+      deferred: false,
+      replied: false,
+      isButton: () => true,
+      isAnySelectMenu: () => false,
+      isModalSubmit: () => false,
+      isRepliable: () => true,
+      deferUpdate: async () => {
+        calls.push('deferUpdate');
+        interaction.deferred = true;
+      },
+      editReply: async () => calls.push('editReply'),
+      update: async () => calls.push('update'),
+      reply: async () => calls.push('reply'),
+      followUp: async () => calls.push('followUp'),
+    };
+    await routeInteraction(interaction);
+    assert.strictEqual(calls[0], 'deferUpdate', 'old panel buttons must be acknowledged first');
+    assert.strictEqual(settings.isTrapEnabled(guildId, 'hackers'), true);
+    traps._internal.reset();
+  });
+
+  await test('traps modal submit routes through the router and renames the room', async () => {
+    const traps = require('../src/systems/traps');
+    const settings = require('../src/systems/settings');
+    const { routeInteraction } = require('../src/systems/interactions');
+    const guildId = 'g-panel-modal';
+    const renamed = [];
+    const guild = {
+      id: guildId,
+      name: 'Modal Server',
+      ownerId: 'owner',
+      members: { me: { id: 'bot', permissions: { has: () => true, toArray: () => [] } } },
+      channels: {
+        cache: new Map([['trap-chan', { id: 'trap-chan', name: 'trap-room', setName: async name => { renamed.push(name); } }]]),
+        fetch: async () => null,
+      },
+      roles: { cache: new Map() },
+    };
+    settings.setTrapSpamChannelId(guildId, 'trap-chan');
+    const calls = [];
+    const interaction = {
+      guild,
+      guildId,
+      channelId: 'c1',
+      customId: 'traps:modal:roomname',
+      user: { id: 'owner', username: 'owner' },
+      member: { id: 'owner', permissions: { has: () => true } },
+      message: { id: 'msg1' },
+      deferred: false,
+      replied: false,
+      isButton: () => false,
+      isAnySelectMenu: () => false,
+      isModalSubmit: () => true,
+      isFromMessage: () => true,
+      isRepliable: () => true,
+      fields: { getTextInputValue: () => 'Secret Bait Room' },
+      deferUpdate: async () => {
+        calls.push('deferUpdate');
+        interaction.deferred = true;
+      },
+      editReply: async () => calls.push('editReply'),
+      update: async () => calls.push('update'),
+      reply: async () => calls.push('reply'),
+      followUp: async () => calls.push('followUp'),
+    };
+    const handled = await routeInteraction(interaction);
+    assert.strictEqual(handled, true);
+    assert.strictEqual(calls[0], 'deferUpdate', 'the modal submit must be acknowledged first');
+    assert.ok(calls.includes('editReply'), 'the panel must be repainted after the ACK');
+    assert.strictEqual(settings.getTrapSpamName(guildId), 'secret-bait-room');
+    assert.deepStrictEqual(renamed, ['secret-bait-room'], 'the trap room must be renamed');
+    settings.setTrapSpamChannelId(guildId, null);
+    traps._internal.reset();
+  });
+
+  await test('interaction update falls back to message.edit and then a follow-up', async () => {
+    const interact = require('../src/utils/interact');
+    const ui = require('../src/utils/ui');
+    // Path 1: update() throws -> deferUpdate() + editReply() succeeds.
+    {
+      const calls = [];
+      const ix = {
+        deferred: false,
+        replied: false,
+        update: async () => {
+          calls.push('update');
+          throw new Error('interaction token expired');
+        },
+        deferUpdate: async () => {
+          calls.push('deferUpdate');
+          ix.deferred = true;
+        },
+        editReply: async () => calls.push('editReply'),
+      };
+      const ok = await interact.updateCard(ix, ui.card({ type: 'info', title: 'Docke Test', body: 'a' }));
+      assert.strictEqual(ok, true);
+      assert.deepStrictEqual(calls, ['update', 'deferUpdate', 'editReply']);
+    }
+    // Path 2: the interaction can no longer be used -> interaction.message.edit.
+    {
+      const calls = [];
+      const ix = {
+        deferred: false,
+        replied: false,
+        update: async () => {
+          calls.push('update');
+          throw new Error('Unknown interaction');
+        },
+        deferUpdate: async () => {
+          calls.push('deferUpdate');
+          throw new Error('Unknown interaction');
+        },
+        message: {
+          edit: async payload => {
+            calls.push('message.edit');
+            assert.ok(payload.flags & 32768, 'fallback edit must keep the Components V2 flag');
+          },
+        },
+      };
+      const ok = await interact.updateCard(ix, ui.card({ type: 'info', title: 'Docke Test', body: 'b' }));
+      assert.strictEqual(ok, true);
+      assert.ok(calls.includes('message.edit'));
+    }
+    // Path 3: everything message-related fails -> ephemeral follow-up.
+    {
+      const calls = [];
+      const ix = {
+        deferred: true,
+        replied: false,
+        editReply: async () => {
+          calls.push('editReply');
+          throw new Error('Missing Access');
+        },
+        message: {
+          edit: async () => {
+            calls.push('message.edit');
+            throw new Error('Missing Access');
+          },
+        },
+        followUp: async payload => {
+          calls.push('followUp');
+          assert.ok(payload.flags & 64, 'the fallback follow-up must be ephemeral');
+        },
+      };
+      const ok = await interact.updateCard(ix, ui.card({ type: 'info', title: 'Docke Test', body: 'c' }));
+      assert.strictEqual(ok, true);
+      assert.deepStrictEqual(calls, ['editReply', 'message.edit', 'followUp']);
+    }
+    // deferUpdate() ACK helper reports state correctly.
+    {
+      const ix = { deferred: false, replied: false, deferUpdate: async () => { ix.deferred = true; } };
+      assert.strictEqual(interact.isAcknowledged(ix), false);
+      assert.strictEqual(await interact.ackComponent(ix), true);
+      assert.strictEqual(interact.isAcknowledged(ix), true);
+    }
+  });
+
+  await test('router acknowledges a handler that forgot to answer', async () => {
+    const { registerNamespace, routeInteraction } = require('../src/systems/interactions');
+    registerNamespace('unanswered-test', {
+      button: async () => {},
+    });
+    const calls = [];
+    const interaction = {
+      customId: 'unanswered-test:noop',
+      user: { id: 'u' },
+      deferred: false,
+      replied: false,
+      isButton: () => true,
+      isAnySelectMenu: () => false,
+      isModalSubmit: () => false,
+      isRepliable: () => true,
+      reply: async payload => {
+        calls.push(payload);
+        interaction.replied = true;
+      },
+    };
+    await routeInteraction(interaction);
+    assert.strictEqual(calls.length, 1, 'the router must answer on behalf of the silent handler');
+    assert.ok(calls[0].flags & 64, 'the fallback answer must be ephemeral');
+    assert.ok(JSON.stringify(calls[0]).includes('no longer active'));
+  });
+
+  await test('role manager panel uses one dropdown for add/remove/refresh/close', async () => {
+    const rolemgr = require('../src/systems/rolemgr');
+    const mkRole = (id, name, position) => ({
+      id, name, position, managed: false, members: new Map(),
+      permissions: { has: () => false, toArray: () => [] },
+    });
+    const guild = {
+      id: 'g-rm-panel', ownerId: 'owner',
+      members: {
+        me: { id: 'bot', permissions: { has: () => true, toArray: () => [] }, roles: { highest: { position: 100, comparePositionTo: () => 1 } } },
+        cache: new Map(), fetch: async () => null,
+      },
+      roles: { cache: new Map([['g-rm-panel', mkRole('g-rm-panel', '@everyone', 0)], ['r1', mkRole('r1', 'Member', 1)]]) },
+      channels: { cache: new Map() },
+    };
+    const actor = { id: 'owner', guild, user: { username: 'owner', id: 'owner' }, permissions: { has: () => true, toArray: () => [] }, roles: { highest: { position: 50, comparePositionTo: () => 1 } } };
+    const target = { id: 'target', guild, user: { username: 'target', id: 'target', displayAvatarURL: () => 'https://cdn.discordapp.com/embed/avatars/0.png' }, roles: { cache: new Map(), highest: { position: 0, comparePositionTo: () => -1 } } };
+    const session = { id: 'rmp1', guildId: guild.id, guild, channelId: 'c1', invokerId: 'owner', targetId: 'target', expiresAt: Date.now() + 60000 };
+    const json = rolemgr._internal.renderPanel(session, actor, target).toJSON();
+    const text = JSON.stringify(json);
+    assert.ok(text.includes('rolemgr:menu:rmp1'), 'the panel must contain the action dropdown');
+    assert.ok(!text.includes('rolemgr:add:rmp1'), 'the old four-button layout must be gone');
+    const rows = json.components.filter(node => node.type === 1);
+    assert.strictEqual(rows.length, 1, 'the panel must fit in one compact row');
+    const values = rows[0].components[0].options.map(option => option.value);
+    for (const value of ['add', 'remove', 'refresh', 'close']) {
+      assert.ok(values.includes(value), `menu is missing the ${value} option`);
+    }
+    assert.ok(ui.validateCard(json).componentsOk);
   });
 
   await test('traps command status and toggles persist in SQLite', async () => {

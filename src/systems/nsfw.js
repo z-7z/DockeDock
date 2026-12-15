@@ -24,9 +24,12 @@ const {
   payloadFromCard,
   escapeText,
   actionRow,
-  button,
-  ButtonStyle,
+  select,
 } = require('../utils/ui');
+const {
+  ackComponent,
+  finishReply,
+} = require('../utils/interact');
 const { sendCard } = require('../utils/respond');
 const { createLogger } = require('../utils/logger');
 const { resolveChannel } = require('../utils/discord');
@@ -599,8 +602,22 @@ async function sendToReview(guild, message, target, score, meta = {}) {
     media: target?.url ? [{ url: target.url, description: 'Image flagged for review' }] : [],
     rows: [
       actionRow(
-        button({ id: `nsfwreview:delete:${reviewId}`, label: 'Delete Message', style: ButtonStyle.Danger }),
-        button({ id: `nsfwreview:ignore:${reviewId}`, label: 'Allow Message', style: ButtonStyle.Secondary }),
+        select({
+          id: `nsfwreview:action:${reviewId}`,
+          placeholder: 'Choose what to do with this message',
+          options: [
+            {
+              label: 'Delete Message',
+              value: 'delete',
+              description: 'Delete the flagged message and log the decision',
+            },
+            {
+              label: 'Allow Message',
+              value: 'ignore',
+              description: 'Keep the message and log the decision',
+            },
+          ],
+        }),
       ),
     ],
     timestamp: true,
@@ -636,7 +653,13 @@ async function logExplicitFallback(guild, message, target, score, meta = {}) {
   });
 }
 
-/** Handle a review button click. Returns true if handled. */
+/**
+ * Handle a review action (button click or select-menu choice).
+ *
+ * The interaction is acknowledged with deferUpdate() before the flagged
+ * message is fetched and deleted, so the 3 second Discord window is never
+ * spent on API calls. The panel message is then painted with editReply().
+ */
 async function handleReviewInteraction(interaction, action, reviewId) {
   const { UserError } = require('../utils/errors');
   const { hasPermission } = require('../utils/discord');
@@ -658,6 +681,9 @@ async function handleReviewInteraction(interaction, action, reviewId) {
     throw new UserError('Unknown image review action.', { title: 'Docke Error' });
   }
 
+  // Acknowledge first: deleting the message below can take longer than 3 s.
+  const acknowledged = await ackComponent(interaction);
+
   if (action === 'ignore') {
     removeReviewState(reviewId);
     const built = card({
@@ -672,7 +698,7 @@ async function handleReviewInteraction(interaction, action, reviewId) {
       ],
       timestamp: true,
     });
-    await interaction.update(payloadFromCard(built));
+    await finishReply(interaction, built, { acknowledged });
     return;
   }
 
@@ -703,7 +729,7 @@ async function handleReviewInteraction(interaction, action, reviewId) {
     ],
     timestamp: true,
   });
-  await interaction.update(payloadFromCard(built));
+  await finishReply(interaction, built, { acknowledged });
 
   await logEvent(interaction.guild, {
     type: 'neutral',
@@ -722,6 +748,10 @@ async function handleReviewInteraction(interaction, action, reviewId) {
 registerNamespace('nsfwreview', {
   button: async (interaction, { action, rest }) => {
     await handleReviewInteraction(interaction, action, rest[0]);
+  },
+  select: async (interaction, { rest }) => {
+    const choice = (interaction.values && interaction.values[0]) || '';
+    await handleReviewInteraction(interaction, choice, rest[0]);
   },
 });
 

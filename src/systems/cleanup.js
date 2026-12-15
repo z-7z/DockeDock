@@ -38,6 +38,11 @@ const {
   ButtonStyle,
   kvLines,
 } = require('../utils/ui');
+const {
+  ackComponent,
+  finishReply,
+  sendEphemeral,
+} = require('../utils/interact');
 const { logEvent, kvBlock, userLine, resolveLogChannel, markOwnAction } = require('./modlog');
 const { isProtectedResource } = require('../utils/db');
 const { hasPermission, channelTypeLabel, resolveChannel } = require('../utils/discord');
@@ -415,6 +420,7 @@ function renderSelect(session) {
     blocks,
     rows: [
       actionRow(menu),
+      // Row order: navigation first, then the action, then the danger exit.
       actionRow(
         button({
           id: `kill:prev:${session.id}`,
@@ -428,15 +434,15 @@ function renderSelect(session) {
           style: ButtonStyle.Secondary,
           disabled: session.page >= totalPages - 1,
         }),
+        button({ id: `kill:back:${session.id}`, label: 'Back', style: ButtonStyle.Secondary }),
+      ),
+      actionRow(
         button({
           id: `kill:preview:${session.id}`,
           label: 'Preview Selected',
           style: ButtonStyle.Primary,
           disabled: session.selections.size === 0,
         }),
-      ),
-      actionRow(
-        button({ id: `kill:back:${session.id}`, label: 'Back', style: ButtonStyle.Secondary }),
         button({ id: `kill:cancel:${session.id}`, label: 'Cancel', style: ButtonStyle.Danger }),
       ),
     ],
@@ -900,6 +906,12 @@ async function executeDeletion(interaction, session, viaModal) {
   const guild = session.guild;
   const actorId = session.userId;
 
+  // Acknowledge before any network work: the permission re-check below
+  // fetches the member and would otherwise eat into the 3 second window.
+  if (!interaction.deferred && !interaction.replied) {
+    await ackComponent(interaction);
+  }
+
   // Re-check actor permission immediately before every destructive action.
   let actor;
   try {
@@ -916,14 +928,6 @@ async function executeDeletion(interaction, session, viaModal) {
   }
 
   session.busy = true;
-
-  try {
-    if (!interaction.deferred && !interaction.replied) {
-      await interaction.deferUpdate().catch(() => {});
-    }
-  } catch {
-    // interaction might already be acknowledged
-  }
 
   const results = { deleted: [], failed: [], skipped: [] };
 
@@ -990,17 +994,25 @@ async function executeDeletion(interaction, session, viaModal) {
 
 // ------------------------------------------------------------ interaction handler
 
+/**
+ * Send an ephemeral error card. Works whether or not the interaction was
+ * already acknowledged (deferUpdate/reply/update).
+ */
 function deny(interaction, text) {
-  return interaction.reply(
-    payloadFromCard(card({ type: 'error', title: 'Docke Error', body: text }), { ephemeral: true }),
-  );
+  const built = card({ type: 'error', title: 'Docke Error', body: text });
+  return sendEphemeral(interaction, built);
 }
 
 async function respondExpired(interaction) {
   const expiredCard = renderExpiredCard();
+  if (interaction.deferred) {
+    // Already acknowledged: paint the expired panel in place.
+    await finishReply(interaction, expiredCard, { acknowledged: true }).catch(() => {});
+    return;
+  }
   try {
     if (interaction.isFromMessage && interaction.isFromMessage()) {
-      await interaction.update(payloadFromCard(expiredCard));
+      await finishReply(interaction, expiredCard).catch(() => {});
       return;
     }
   } catch {
@@ -1037,16 +1049,54 @@ function isConfirmExpired(session) {
 
 async function handleButton(interaction, { action, rest }) {
   const sessionId = rest[0];
+
+  // 'confirm' and 'confirmall' keep their own acknowledgement flow: confirm
+  // defers inside executeDeletion(); confirmall must show a modal, which has
+  // to be the first response to the interaction.
+  if (action === 'confirm' || action === 'confirmall') {
+    const session = await requireBoundSession(interaction, sessionId);
+    if (!session) return;
+    if (session.busy) {
+      await deny(interaction, 'A cleanup operation is already running for this panel.');
+      return;
+    }
+    if (isConfirmExpired(session)) {
+      cleanupSession(session);
+      await finishReply(interaction, renderExpiredCard());
+      return;
+    }
+    if (action === 'confirm') {
+      if (session.mode !== 'specific') {
+        await deny(interaction, 'Select resources first.');
+        return;
+      }
+      await executeDeletion(interaction, session, false);
+      return;
+    }
+    if (session.mode !== 'all') {
+      await deny(interaction, 'Delete All confirmation is only available in Delete All mode.');
+      return;
+    }
+    await showDeleteAllModal(interaction, session);
+    return;
+  }
+
+  // Everything else is fast state work: acknowledge first, then repaint.
+  const acknowledged = await ackComponent(interaction);
   const session = await requireBoundSession(interaction, sessionId);
   if (!session) return;
   if (session.busy) {
-    await deny(interaction, 'A cleanup operation is already running for this panel.');
+    await finishReply(
+      interaction,
+      card({ type: 'error', title: 'Docke Error', body: 'A cleanup operation is already running for this panel.' }),
+      { acknowledged },
+    );
     return;
   }
 
   if (action === 'cancel') {
     cleanupSession(session);
-    await interaction.update(payloadFromCard(renderCancelledCard()));
+    await finishReply(interaction, renderCancelledCard(), { acknowledged });
     await logEvent(session.guild, {
       type: 'neutral',
       title: 'Cleanup Cancelled',
@@ -1062,7 +1112,7 @@ async function handleButton(interaction, { action, rest }) {
 
   if (isConfirmExpired(session)) {
     cleanupSession(session);
-    await interaction.update(payloadFromCard(renderExpiredCard()));
+    await finishReply(interaction, renderExpiredCard(), { acknowledged });
     return;
   }
 
@@ -1076,29 +1126,37 @@ async function handleButton(interaction, { action, rest }) {
         activeChannelId: session.channelId,
         includeActiveChannel: false,
       });
-      await interaction.update(payloadFromCard(renderTypeSelect(session)));
+      await finishReply(interaction, renderTypeSelect(session), { acknowledged });
       return;
     }
     session.type = null;
     session.stage = 'type';
-    await interaction.update(payloadFromCard(initialCard(session.id)));
+    await finishReply(interaction, initialCard(session.id), { acknowledged });
     return;
   }
 
   if (!session.type || !session.snapshot) {
-    await deny(interaction, 'Choose a resource type first.');
+    await finishReply(
+      interaction,
+      card({ type: 'error', title: 'Docke Error', body: 'Choose a resource type first.' }),
+      { acknowledged },
+    );
     return;
   }
 
   if (action === 'prev' || action === 'next') {
     session.page += action === 'next' ? 1 : -1;
-    await interaction.update(payloadFromCard(renderSelect(session)));
+    await finishReply(interaction, renderSelect(session), { acknowledged });
     return;
   }
 
   if (action === 'preview') {
     if (session.selections.size === 0) {
-      await deny(interaction, 'Select at least one resource first.');
+      await finishReply(
+        interaction,
+        card({ type: 'error', title: 'Docke Error', body: 'Select at least one resource first.' }),
+        { acknowledged },
+      );
       return;
     }
     await refreshGuildCache(session.guild);
@@ -1112,7 +1170,7 @@ async function handleButton(interaction, { action, rest }) {
     }
     if (session.selections.size === 0) {
       session.stage = 'select';
-      await interaction.update(payloadFromCard(renderSelect(session)));
+      await finishReply(interaction, renderSelect(session), { acknowledged });
       try {
         await interaction.followUp(
           payloadFromCard(
@@ -1132,7 +1190,7 @@ async function handleButton(interaction, { action, rest }) {
     session.stage = 'preview';
     session.confirmExpiresAt = Date.now() + CONFIRM_TTL_MS;
     session.actorMember = interaction.member;
-    await interaction.update(payloadFromCard(renderPreview(session, interaction.member)));
+    await finishReply(interaction, renderPreview(session, interaction.member), { acknowledged });
     await logPreview(session.guild, session, interaction.member);
     return;
   }
@@ -1140,37 +1198,18 @@ async function handleButton(interaction, { action, rest }) {
   if (action === 'children') {
     session.includeChildren = !session.includeChildren;
     session.confirmExpiresAt = Date.now() + CONFIRM_TTL_MS;
-    await interaction.update(payloadFromCard(renderPreview(session, interaction.member)));
+    await finishReply(interaction, renderPreview(session, interaction.member), { acknowledged });
     return;
   }
 
-  if (action === 'confirm') {
-    if (session.mode !== 'specific') {
-      await deny(interaction, 'Select resources first.');
-      return;
-    }
-    await executeDeletion(interaction, session, false);
-    return;
-  }
-
-  if (action === 'confirmall') {
-    if (session.mode !== 'all') {
-      await deny(interaction, 'Delete All confirmation is only available in Delete All mode.');
-      return;
-    }
-    await showDeleteAllModal(interaction, session);
-    return;
-  }
-
-  await deny(interaction, 'Unknown cleanup action.');
+  await finishReply(
+    interaction,
+    card({ type: 'error', title: 'Docke Error', body: 'Unknown cleanup action.' }),
+    { acknowledged },
+  );
 }
 
 async function showDeleteAllModal(interaction, session) {
-  await refreshGuildCache(session.guild);
-  session.snapshot = buildSnapshot(session.guild, session.type, {
-    activeChannelId: session.channelId,
-    includeActiveChannel: false,
-  });
   session.confirmExpiresAt = Date.now() + CONFIRM_TTL_MS;
   const phrase = phraseFor(session);
   const modal = new ModalBuilder()
@@ -1193,22 +1232,44 @@ async function showDeleteAllModal(interaction, session) {
             .setPlaceholder(phrase),
         ),
     );
+  // The modal must be the FIRST response to the interaction, so it opens
+  // before the cache refresh below. The snapshot is only read on submit.
   await interaction.showModal(modal);
+  try {
+    await refreshGuildCache(session.guild);
+    session.snapshot = buildSnapshot(session.guild, session.type, {
+      activeChannelId: session.channelId,
+      includeActiveChannel: false,
+    });
+  } catch (error) {
+    log.debug('Snapshot refresh after Delete All modal failed', error);
+  }
 }
 
 async function handleSelect(interaction, { action, rest }) {
   const sessionId = rest[0];
+  // Acknowledge first: selecting a type or mode refreshes the guild cache,
+  // which can take longer than Discord's 3 second response window.
+  const acknowledged = await ackComponent(interaction);
   const session = await requireBoundSession(interaction, sessionId);
   if (!session) return;
   if (session.busy) {
-    await deny(interaction, 'A cleanup operation is already running for this panel.');
+    await finishReply(
+      interaction,
+      card({ type: 'error', title: 'Docke Error', body: 'A cleanup operation is already running for this panel.' }),
+      { acknowledged },
+    );
     return;
   }
 
   if (action === 'type') {
     const typeKey = interaction.values[0];
     if (!TYPES[typeKey]) {
-      await deny(interaction, 'Unknown resource type.');
+      await finishReply(
+        interaction,
+        card({ type: 'error', title: 'Docke Error', body: 'Unknown resource type.' }),
+        { acknowledged },
+      );
       return;
     }
     session.type = typeKey;
@@ -1224,18 +1285,26 @@ async function handleSelect(interaction, { action, rest }) {
       activeChannelId: session.channelId,
       includeActiveChannel: true,
     });
-    await interaction.update(payloadFromCard(renderTypeSelect(session)));
+    await finishReply(interaction, renderTypeSelect(session), { acknowledged });
     return;
   }
 
   if (action === 'mode') {
     if (!session.type) {
-      await deny(interaction, 'Select a resource type first.');
+      await finishReply(
+        interaction,
+        card({ type: 'error', title: 'Docke Error', body: 'Select a resource type first.' }),
+        { acknowledged },
+      );
       return;
     }
     const mode = interaction.values[0];
     if (mode !== 'specific' && mode !== 'all') {
-      await deny(interaction, 'Unknown mode.');
+      await finishReply(
+        interaction,
+        card({ type: 'error', title: 'Docke Error', body: 'Unknown mode.' }),
+        { acknowledged },
+      );
       return;
     }
     session.mode = mode;
@@ -1251,19 +1320,23 @@ async function handleSelect(interaction, { action, rest }) {
     });
     if (mode === 'specific') {
       session.stage = 'select';
-      await interaction.update(payloadFromCard(renderSelect(session)));
+      await finishReply(interaction, renderSelect(session), { acknowledged });
       return;
     }
     session.stage = 'preview';
     session.confirmExpiresAt = Date.now() + CONFIRM_TTL_MS;
-    await interaction.update(payloadFromCard(renderPreview(session, interaction.member)));
+    await finishReply(interaction, renderPreview(session, interaction.member), { acknowledged });
     await logPreview(session.guild, session, interaction.member);
     return;
   }
 
   if (action === 'select') {
     if (session.stage !== 'select' || session.mode !== 'specific') {
-      await deny(interaction, 'This selection is no longer active.');
+      await finishReply(
+        interaction,
+        card({ type: 'error', title: 'Docke Error', body: 'This selection is no longer active.' }),
+        { acknowledged },
+      );
       return;
     }
     const items = session.snapshot?.items || [];
@@ -1274,28 +1347,42 @@ async function handleSelect(interaction, { action, rest }) {
       if (chosen.has(id)) session.selections.add(id);
       else session.selections.delete(id);
     }
-    await interaction.update(payloadFromCard(renderSelect(session)));
+    await finishReply(interaction, renderSelect(session), { acknowledged });
     return;
   }
 
-  await deny(interaction, 'Unknown cleanup selection.');
+  await finishReply(
+    interaction,
+    card({ type: 'error', title: 'Docke Error', body: 'Unknown cleanup selection.' }),
+    { acknowledged },
+  );
 }
 
 async function handleModal(interaction, { rest }) {
   const sessionId = rest[0];
+  // Acknowledge the modal submit first; the checks and the deletion follow.
+  const acknowledged = await ackComponent(interaction);
   const session = await requireBoundSession(interaction, sessionId);
   if (!session) return;
   if (session.busy) {
-    await deny(interaction, 'A cleanup operation is already running for this panel.');
+    await finishReply(
+      interaction,
+      card({ type: 'error', title: 'Docke Error', body: 'A cleanup operation is already running for this panel.' }),
+      { acknowledged },
+    );
     return;
   }
   if (session.mode !== 'all') {
-    await deny(interaction, 'Delete All confirmation is only available in Delete All mode.');
+    await finishReply(
+      interaction,
+      card({ type: 'error', title: 'Docke Error', body: 'Delete All confirmation is only available in Delete All mode.' }),
+      { acknowledged },
+    );
     return;
   }
   if (isConfirmExpired(session)) {
     cleanupSession(session);
-    await respondExpired(interaction);
+    await finishReply(interaction, renderExpiredCard(), { acknowledged });
     return;
   }
 
@@ -1307,16 +1394,14 @@ async function handleModal(interaction, { rest }) {
   }
   const expected = phraseFor(session);
   if (String(typed).trim().toUpperCase() !== expected.toUpperCase()) {
-    await interaction.reply(
-      payloadFromCard(
-        card({
-          type: 'error',
-          title: 'Docke Error',
-          body: `The confirmation phrase did not match. Nothing was deleted.\n\n**Expected**\n\`${expected}\``,
-        }),
-        { ephemeral: true },
-      ),
-    );
+    const wrong = card({
+      type: 'error',
+      title: 'Docke Error',
+      body: `The confirmation phrase did not match. Nothing was deleted.\n\n**Expected**\n\`${expected}\``,
+    });
+    // Keep the panel intact: show the mistake as an ephemeral card so the
+    // administrator can open the modal again.
+    await sendEphemeral(interaction, wrong);
     return;
   }
 

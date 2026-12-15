@@ -39,9 +39,17 @@ const {
   bulletList,
   actionRow,
   button,
+  select,
   payloadFromCard,
   ButtonStyle,
 } = require('../utils/ui');
+const {
+  ackComponent,
+  acknowledgeThenUpdate,
+  finishReply,
+  sendEphemeral,
+  updateCard,
+} = require('../utils/interact');
 const {
   isTrapEnabled,
   setTrapEnabled,
@@ -886,8 +894,6 @@ async function handleTrapMessage(message) {
   return null;
 }
 
-// --------------------------------------------------------- status / panel
-
 function trapStatus(guildId) {
   const spamChannel = getTrapSpamChannelId(guildId);
   return {
@@ -906,8 +912,16 @@ function trapStatus(guildId) {
   };
 }
 
+/**
+ * The `.traps` panel.
+ *
+ * v1.3: the six panel buttons were replaced by one select menu ("dropdown")
+ * plus a single Refresh button. The old `traps:*` button ids still work as a
+ * fallback so already-posted panels keep functioning.
+ */
 function renderTrapPanel(guild, notice) {
   const status = trapStatus(guild.id);
+  const activeTempBans = status.tempBans.filter(entry => !entry.expired).length;
   const blocks = [];
   if (notice) blocks.push(notice);
 
@@ -917,27 +931,58 @@ function renderTrapPanel(guild, notice) {
       ['Spam Trap Room', status.spam.name ? `\`${escapeText(status.spam.name, 60)}\`` : 'Not created yet'],
       ['Mrbest Trap', status.mrbest.enabled ? 'Enabled • kicks after 4 images in a burst or spread across rooms' : 'Disabled'],
       ['Hackers Trap', status.hackers.enabled ? `Enabled • temporary ban (${formatDuration(status.hackers.banSeconds)})` : 'Disabled'],
+      ['Active Temp Bans', `${activeTempBans}`],
     ]),
   );
 
   const rows = [
     actionRow(
-      button({ id: 'traps:spam', label: 'A spams trap', style: status.spam.enabled ? ButtonStyle.Primary : ButtonStyle.Secondary }),
-      button({ id: 'traps:mrbest', label: 'A mrbest trap', style: status.mrbest.enabled ? ButtonStyle.Primary : ButtonStyle.Secondary }),
-      button({ id: 'traps:hackers', label: 'A hackers trap', style: status.hackers.enabled ? ButtonStyle.Primary : ButtonStyle.Secondary }),
+      select({
+        id: 'traps:action',
+        placeholder: 'Choose a trap or setting to change',
+        options: [
+          {
+            label: `A spams trap: ${status.spam.enabled ? 'Enabled' : 'Disabled'}`,
+            value: 'spam',
+            description: status.spam.enabled
+              ? 'Disable it and delete the trap room'
+              : 'Create one decoy room and enable the spam trap',
+          },
+          {
+            label: `A mrbest trap: ${status.mrbest.enabled ? 'Enabled' : 'Disabled'}`,
+            value: 'mrbest',
+            description: 'Kick accounts that post 4+ images in a burst',
+          },
+          {
+            label: `A hackers trap: ${status.hackers.enabled ? 'Enabled' : 'Disabled'}`,
+            value: 'hackers',
+            description: 'Delete invites / NSFW links and apply a temporary ban',
+          },
+          {
+            label: 'Trap Room Name',
+            value: 'roomname',
+            description: status.spam.name ? `Current: ${escapeText(status.spam.name, 60)}` : 'Set the decoy room name',
+          },
+          {
+            label: 'Temp Ban Duration',
+            value: 'duration',
+            description: `Current: ${formatDuration(status.hackers.banSeconds)} (max 7d)`,
+          },
+          {
+            label: `Active Temp Bans: ${activeTempBans}`,
+            value: 'tempbans',
+            description: 'Show temporary bans that are still active',
+          },
+        ],
+      }),
     ),
-    actionRow(
-      button({ id: 'traps:roomname', label: 'Trap Room Name', style: ButtonStyle.Secondary }),
-      button({ id: 'traps:duration', label: 'Temp Ban Duration', style: ButtonStyle.Secondary }),
-      button({ id: 'traps:tempbans', label: 'Active Temp Bans', style: ButtonStyle.Secondary }),
-    ),
-    actionRow(button({ id: 'traps:refresh', label: 'Refresh', style: ButtonStyle.Secondary })),
+    actionRow(button({ id: 'traps:refresh', label: 'Refresh Panel', style: ButtonStyle.Secondary })),
   ];
 
   return card({
     type: 'info',
     title: 'Docke Traps',
-    body: '> Choose a trap to enable or configure. Traps only act on members without moderator permissions.',
+    body: '> Choose a trap or setting from the dropdown. Traps only act on members without moderator permissions.',
     blocks: [
       ...blocks,
       '**How the traps work**\n**A spams trap** opens one decoy room. Anyone who writes there is kicked and their new message is deleted — old messages are kept.\n**A mrbest trap** kicks accounts that spam 4+ images at once (fake receipts or fake money proof).\n**A hackers trap** deletes other-server invites and NSFW links and gives the account a temporary ban that is lifted automatically.',
@@ -976,43 +1021,64 @@ function canUsePanel(interaction) {
   );
 }
 
-async function handlePanelButton(interaction, action, rest) {
+function assertCanUsePanel(interaction) {
   if (!canUsePanel(interaction)) {
     throw new UserError('You need the **Manage Server** permission to configure traps.', { title: 'Docke Error' });
   }
+}
+
+/** Show the active temporary bans in an ephemeral card. */
+function tempBansCard(guildId) {
+  const bans = listGuildTempBans(guildId).filter(entry => !entry.expired);
+  const blocks = bans.length
+    ? [
+        kvBlock([
+          [
+            'Active Temporary Bans',
+            bulletList(
+              bans.slice(0, 20).map(entry => `<@${entry.userId}> (\`${entry.userId}\`) • expires <t:${Math.floor(entry.expiresAt / 1000)}:R>`),
+              { maxChars: 900 },
+            ),
+          ],
+          ['Count', `${bans.length}`],
+        ]),
+      ]
+    : ['**Active Temporary Bans**\nNone. Every temporary ban was lifted or none were issued.'];
+  return card({
+    type: 'info',
+    title: 'Docke Temp Bans',
+    body: '> Temporary bans issued by the hackers trap. Each one is lifted automatically.',
+    blocks,
+    timestamp: true,
+  });
+}
+
+/**
+ * Apply a panel action and return the payload for the panel message.
+ *
+ * Never replies by itself: the caller has already acknowledged the
+ * interaction (deferUpdate) so slow Discord calls can run safely here.
+ */
+async function runPanelAction(interaction, action) {
   const guild = interaction.guild;
-  if (!guild) return;
+  if (!guild) return null;
 
   if (action === 'spam') {
     const status = trapStatus(guild.id);
     if (status.spam.enabled) {
       const result = await deleteSpamTrap(guild);
       rememberPanel(guild.id, interaction);
-      await interaction.update(
-        payloadFromCard(
-          renderTrapPanel(
-            guild,
-            result.deleted
-              ? '> Spam trap disabled and the trap room was deleted.'
-              : '> Spam trap disabled. The trap room was already gone.',
-          ),
-        ),
+      return renderTrapPanel(
+        guild,
+        result.deleted
+          ? '> Spam trap disabled and the trap room was deleted.'
+          : '> Spam trap disabled. The trap room was already gone.',
       );
-      return;
     }
     const made = await createSpamTrap(guild, {});
     rememberPanel(guild.id, interaction);
-    await interaction.update(
-      payloadFromCard(
-        renderTrapPanel(
-          guild,
-          made.madeNew
-            ? `> Spam trap enabled. One trap room was created: <#${made.channel.id}>`
-            : `> Spam trap re-enabled on the existing trap room: <#${made.channel.id}>`,
-        ),
-      ),
-    );
-    await logEvent(guild, {
+    // Logging is best-effort and must never block the panel update.
+    void logEvent(guild, {
       type: 'info',
       title: 'Configuration Changed',
       blocks: [
@@ -1024,71 +1090,57 @@ async function handlePanelButton(interaction, action, rest) {
         ]),
       ],
     });
-    return;
+    return renderTrapPanel(
+      guild,
+      made.madeNew
+        ? `> Spam trap enabled. One trap room was created: <#${made.channel.id}>`
+        : `> Spam trap re-enabled on the existing trap room: <#${made.channel.id}>`,
+    );
   }
 
   if (action === 'mrbest' || action === 'hackers') {
     const enabled = isEnabled(guild.id, action) === true;
     setEnabled(guild.id, action, !enabled);
     rememberPanel(guild.id, interaction);
-    await interaction.update(
-      payloadFromCard(
-        renderTrapPanel(
-          guild,
-          `> **${action === 'mrbest' ? 'Mrbest trap' : 'Hackers trap'}** is now **${!enabled ? 'enabled' : 'disabled'}**.`,
-        ),
-      ),
-    );
-    await logEvent(guild, {
+    const label = action === 'mrbest' ? 'Mrbest trap' : 'Hackers trap';
+    void logEvent(guild, {
       type: 'info',
       title: 'Configuration Changed',
       blocks: [
         kvBlock([
-          ['Setting', action === 'mrbest' ? 'Mrbest trap' : 'Hackers trap'],
+          ['Setting', label],
           ['Value', !enabled ? 'Enabled' : 'Disabled'],
           ['Changed By', userLine(interaction.user)],
         ]),
       ],
     });
-    return;
+    return renderTrapPanel(guild, `> **${label}** is now **${!enabled ? 'enabled' : 'disabled'}**.`);
   }
 
   if (action === 'refresh') {
     rememberPanel(guild.id, interaction);
-    await interaction.update(payloadFromCard(renderTrapPanel(guild, null)));
-    return;
+    return renderTrapPanel(guild, null);
   }
 
-  if (action === 'tempbans') {
-    const bans = listGuildTempBans(guild.id).filter(entry => !entry.expired);
-    const blocks = bans.length
-      ? [
-          kvBlock([
-            [
-              'Active Temporary Bans',
-              bulletList(
-                bans.slice(0, 20).map(entry => `<@${entry.userId}> (\`${entry.userId}\`) • expires <t:${Math.floor(entry.expiresAt / 1000)}:R>`),
-                { maxChars: 900 },
-              ),
-            ],
-            ['Count', `${bans.length}`],
-          ]),
-        ]
-      : ['**Active Temporary Bans**\nNone. Every temporary ban was lifted or none were issued.'];
-    await interaction.reply({
-      ...payloadFromCard(
-        card({
-          type: 'info',
-          title: 'Docke Temp Bans',
-          body: '> Temporary bans issued by the hackers trap. Each one is lifted automatically.',
-          blocks,
-          timestamp: true,
-        }),
-      ),
-      flags: 32768 | 64,
-    });
-    return;
-  }
+  throw new UserError('Unknown trap action.');
+}
+
+/**
+ * Panel button handler.
+ *
+ * Registered as `button: (interaction, parts) => handlePanelButton(interaction, parts)`
+ * so the router payload `{ action, rest }` is unpacked here. In v1.2 the
+ * function was registered directly with the wrong arity: every branch missed
+ * and the interaction was never acknowledged, which is exactly the
+ * "DockeDock didn't respond in time" error reported on the panel.
+ */
+async function handlePanelButton(interaction, parts = {}) {
+  // The router passes `{ action, rest, payload }`; a plain string is accepted
+  // too so old panels and direct calls keep working.
+  const action = typeof parts === 'string' ? parts : parts.action;
+  assertCanUsePanel(interaction);
+  const guild = interaction.guild;
+  if (!guild) return;
 
   if (action === 'roomname') {
     const current = getTrapSpamName(guild.id) || '';
@@ -1100,6 +1152,42 @@ async function handlePanelButton(interaction, action, rest) {
     await interaction.showModal(buildDurationModal(clampHackersDuration(getHackersBanDurationSeconds(guild.id))));
     return;
   }
+
+  if (action === 'tempbans') {
+    await sendEphemeral(interaction, tempBansCard(guild.id));
+    return;
+  }
+
+  // Everything else changes traps: acknowledge first, then work.
+  await acknowledgeThenUpdate(interaction, {
+    work: async () => runPanelAction(interaction, action),
+  });
+}
+
+/** Panel select-menu handler (v1.3 dropdown). Mirrors the button handler. */
+async function handlePanelSelect(interaction, parts = {}) {
+  void parts;
+  assertCanUsePanel(interaction);
+  const guild = interaction.guild;
+  if (!guild) return;
+  const action = (interaction.values && interaction.values[0]) || 'refresh';
+
+  if (action === 'roomname') {
+    await handlePanelButton(interaction, { action: 'roomname', rest: [] });
+    return;
+  }
+  if (action === 'duration') {
+    await handlePanelButton(interaction, { action: 'duration', rest: [] });
+    return;
+  }
+  if (action === 'tempbans') {
+    await handlePanelButton(interaction, { action: 'tempbans', rest: [] });
+    return;
+  }
+
+  await acknowledgeThenUpdate(interaction, {
+    work: async () => runPanelAction(interaction, action),
+  });
 }
 
 function buildRoomNameModal(current) {
@@ -1131,38 +1219,46 @@ function buildDurationModal(currentSeconds) {
 }
 
 /**
- * Reply to a modal submit: update the panel message when the modal came from it,
- * otherwise fall back to an ephemeral card so the response is never lost.
+ * Reply to a modal submit: update the panel message when the modal came from
+ * it, otherwise fall back to an ephemeral card so the response is never lost.
  */
 async function safeModalResponse(interaction, cardOrCards) {
-  const payload = payloadFromCard(cardOrCards);
-  try {
-    if (typeof interaction.isFromMessage === 'function' && interaction.isFromMessage()) {
-      await interaction.update(payload);
+  // A modal opened from a panel message can edit that message; a modal with
+  // no message behind it can only answer with an ephemeral card.
+  const fromMessage = typeof interaction.isFromMessage === 'function' && interaction.isFromMessage();
+  if (fromMessage) {
+    const updated = await updateCard(interaction, cardOrCards);
+    if (updated) return;
+  }
+  if (!interaction.replied && !interaction.deferred) {
+    try {
+      await interaction.reply(payloadFromCard(cardOrCards, { ephemeral: true }));
       return;
+    } catch (error) {
+      log.debug('Modal panel reply failed', error);
     }
-  } catch (error) {
-    log.debug('Modal panel update failed; replying ephemerally', error);
   }
-  try {
-    if (!interaction.replied && !interaction.deferred) {
-      await interaction.reply({ ...payload, flags: payload.flags | 64 });
-    } else if (typeof interaction.editReply === 'function') {
-      await interaction.editReply(payload);
-    }
-  } catch (error) {
-    log.debug('Modal panel reply failed', error);
-  }
+  await sendEphemeral(interaction, cardOrCards);
 }
 
-async function handlePanelModal(interaction, action) {
-  if (!canUsePanel(interaction)) {
-    throw new UserError('You need the **Manage Server** permission to configure traps.', { title: 'Docke Error' });
+async function handlePanelModal(interaction, parts = {}) {
+  // Modal ids are `traps:modal:<setting>`, so the router splits them into
+  // action "modal" + rest ["<setting>"]. A plain string is accepted as well.
+  let action;
+  if (typeof parts === 'string') {
+    action = parts;
+  } else if (parts.action === 'modal') {
+    action = Array.isArray(parts.rest) ? parts.rest[0] : parts.payload;
+  } else {
+    action = parts.action;
   }
+  assertCanUsePanel(interaction);
   const guild = interaction.guild;
   if (!guild) return;
 
   if (action === 'roomname') {
+    // Acknowledge the modal submit first: the rename below hits the Discord API.
+    const acknowledged = await ackComponent(interaction);
     const raw = interaction.fields.getTextInputValue('roomname') || '';
     const name = normalizeTrapRoomName(raw || 'trap-room');
     setTrapSpamName(guild.id, name);
@@ -1186,40 +1282,44 @@ async function handlePanelModal(interaction, action) {
         }
       }
     }
-    await safeModalResponse(
-      interaction,
-      renderTrapPanel(
-        guild,
-        renamed
-          ? `> The trap room was renamed to \`${escapeText(name, 60)}\`.`
-          : `> Trap room name saved as \`${escapeText(name, 60)}\`. It is applied when the trap room is created or next enabled.`,
-      ),
+    const panel = renderTrapPanel(
+      guild,
+      renamed
+        ? `> The trap room was renamed to \`${escapeText(name, 60)}\`.`
+        : `> Trap room name saved as \`${escapeText(name, 60)}\`. It is applied when the trap room is created or next enabled.`,
     );
+    await finishReply(interaction, panel, { acknowledged });
     return;
   }
 
   if (action === 'duration') {
+    const acknowledged = await ackComponent(interaction);
     const raw = (interaction.fields.getTextInputValue('duration') || '').trim();
     const seconds = parseDuration(raw);
     if (seconds === null || seconds < 60 || seconds > HACKERS_MAX_BAN_SECONDS) {
-      await safeModalResponse(
+      await finishReply(
         interaction,
         renderTrapPanel(guild, '> Enter a duration between **1 minute** and **7 days**, for example `30m`, `6h` or `1d`.'),
+        { acknowledged },
       );
       return;
     }
     setHackersBanDurationSeconds(guild.id, seconds);
-    await safeModalResponse(
+    await finishReply(
       interaction,
       renderTrapPanel(guild, `> Hackers trap temporary ban duration set to **${formatDuration(seconds)}**.`),
+      { acknowledged },
     );
     return;
   }
+
+  throw new UserError('Unknown trap setting.');
 }
 
 registerNamespace('traps', {
-  button: handlePanelButton,
-  modal: handlePanelModal,
+  button: (interaction, parts) => handlePanelButton(interaction, parts),
+  select: (interaction, parts) => handlePanelSelect(interaction, parts),
+  modal: (interaction, parts) => handlePanelModal(interaction, parts),
 });
 
 module.exports = {
@@ -1251,7 +1351,9 @@ module.exports = {
     buildRoomNameModal,
     buildDurationModal,
     safeModalResponse,
+    runPanelAction,
     handlePanelButton,
+    handlePanelSelect,
     handlePanelModal,
     flaggedSpammers,
     imageBursts,

@@ -26,9 +26,14 @@ const {
   clampText,
   actionRow,
   button,
+  select,
   ButtonStyle,
   kvLines,
 } = require('../utils/ui');
+const {
+  ackComponent,
+  finishReply,
+} = require('../utils/interact');
 const { logEvent, kvBlock, userLine, markOwnAction } = require('./modlog');
 const { resolveMember, hasPermission } = require('../utils/discord');
 const { registerNamespace } = require('./interactions');
@@ -209,22 +214,32 @@ function renderPanel(session, actorMember, targetMember, notice) {
 
   const rows = [
     actionRow(
-      button({
-        id: `rolemgr:add:${session.id}`,
-        label: 'Add Role',
-        style: ButtonStyle.Success,
-        disabled: manageable.length === 0,
+      select({
+        id: `rolemgr:menu:${session.id}`,
+        placeholder: 'Choose what to do with this member',
+        options: [
+          {
+            label: 'Add Role',
+            value: 'add',
+            description: manageable.length ? 'Pick a role to give to this member' : 'No manageable roles for this member',
+          },
+          {
+            label: 'Remove Role',
+            value: 'remove',
+            description: manageable.length ? 'Pick a role to take away from this member' : 'No manageable roles for this member',
+          },
+          {
+            label: 'Refresh Panel',
+            value: 'refresh',
+            description: 'Reload the member roles and permissions',
+          },
+          {
+            label: 'Close Panel',
+            value: 'close',
+            description: 'Close this role manager panel',
+          },
+        ],
       }),
-      button({
-        id: `rolemgr:remove:${session.id}`,
-        label: 'Remove Role',
-        style: ButtonStyle.Danger,
-        disabled: manageable.length === 0,
-      }),
-    ),
-    actionRow(
-      button({ id: `rolemgr:refresh:${session.id}`, label: 'Refresh', style: ButtonStyle.Secondary }),
-      button({ id: `rolemgr:close:${session.id}`, label: 'Close', style: ButtonStyle.Secondary }),
     ),
   ];
 
@@ -350,45 +365,41 @@ async function resolveInteractionContext(interaction, sessionId, { requireTarget
 
 async function handleButton(interaction, { action, rest }) {
   const sessionId = rest[0];
+  // Acknowledge immediately: resolving members and roles can hit the API.
+  const acknowledged = await ackComponent(interaction);
 
   if (action === 'close') {
-    const ctx = await resolveInteractionContext(interaction, sessionId, { requireTarget: false });
+    await resolveInteractionContext(interaction, sessionId, { requireTarget: false });
     cleanupSession(sessionId);
-    await interaction.update(
-      payloadFromCard(
-        card({
-          type: 'neutral',
-          title: 'Docke Role Manager',
-          body: '> The role manager panel was closed.',
-          timestamp: true,
-        }),
-      ),
+    await finishReply(
+      interaction,
+      card({
+        type: 'neutral',
+        title: 'Docke Role Manager',
+        body: '> The role manager panel was closed.',
+        timestamp: true,
+      }),
+      { acknowledged },
     );
-    void ctx;
     return;
   }
 
-  const { session, guild, actorMember, targetMember } = await resolveInteractionContext(interaction, sessionId);
+  const { session, actorMember, targetMember } = await resolveInteractionContext(interaction, sessionId);
 
-  if (action === 'refresh') {
-    await interaction.update(payloadFromCard(renderPanel(session, actorMember, targetMember)));
+  if (action === 'refresh' || action === 'back') {
+    await finishReply(interaction, renderPanel(session, actorMember, targetMember), { acknowledged });
     return;
   }
 
   if (action === 'add' || action === 'remove') {
-    await interaction.update(payloadFromCard(renderRoleSelect(session, action, 0, actorMember, targetMember)));
-    return;
-  }
-
-  if (action === 'back') {
-    await interaction.update(payloadFromCard(renderPanel(session, actorMember, targetMember)));
+    await finishReply(interaction, renderRoleSelect(session, action, 0, actorMember, targetMember), { acknowledged });
     return;
   }
 
   if (action === 'page') {
     const mode = rest[1] === 'remove' ? 'remove' : 'add';
     const page = Number.parseInt(rest[2] || '0', 10) || 0;
-    await interaction.update(payloadFromCard(renderRoleSelect(session, mode, page, actorMember, targetMember)));
+    await finishReply(interaction, renderRoleSelect(session, mode, page, actorMember, targetMember), { acknowledged });
     return;
   }
 
@@ -397,7 +408,25 @@ async function handleButton(interaction, { action, rest }) {
 
 async function handleSelect(interaction, { action, rest }) {
   const sessionId = rest[0];
+
+  // The main panel dropdown routes to the same actions as the old buttons.
+  if (action === 'menu') {
+    const choice = (interaction.values && interaction.values[0]) || '';
+    if (choice === 'add' || choice === 'remove') {
+      await handleButton(interaction, { action: choice, rest: [sessionId] });
+      return;
+    }
+    if (choice === 'refresh' || choice === 'close') {
+      await handleButton(interaction, { action: choice, rest: [sessionId] });
+      return;
+    }
+    throw new UserError('Unknown role manager action.');
+  }
+
   if (action !== 'pick') throw new UserError('Unknown role manager selection.');
+
+  // Picking a role applies a Discord role change: acknowledge first.
+  const acknowledged = await ackComponent(interaction);
   const mode = rest[1] === 'remove' ? 'remove' : 'add';
   const { session, guild, actorMember, targetMember } = await resolveInteractionContext(interaction, sessionId);
 
@@ -419,7 +448,7 @@ async function handleSelect(interaction, { action, rest }) {
   const notice = mode === 'add'
     ? `> Role **${escapeText(role.name, 80)}** was added to this member.`
     : `> Role **${escapeText(role.name, 80)}** was removed from this member.`;
-  await interaction.update(payloadFromCard(renderPanel(session, actorMember, refreshed, notice)));
+  await finishReply(interaction, renderPanel(session, actorMember, refreshed, notice), { acknowledged });
 }
 
 registerNamespace('rolemgr', {
