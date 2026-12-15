@@ -24,6 +24,8 @@ const {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
+  StringSelectMenuBuilder,
+  StringSelectMenuOptionBuilder,
   MessageFlags,
   SeparatorSpacingSize,
 } = require('discord.js');
@@ -31,7 +33,7 @@ const {
 const DOCKE_EMOJI_ID = '1582400428161630248';
 const DOCKE_EMOJI = `<:Docke:${DOCKE_EMOJI_ID}>`;
 const FOOTER_BRAND = 'DockeDock System';
-const VERSION_LABEL = 'Docke v1.2';
+const VERSION_LABEL = 'Docke v1.3';
 
 // 0 = unknown, 1 = available, -1 = unavailable. Defaults to available so the
 // branded title is used until the bot positively knows the emoji is missing.
@@ -388,6 +390,45 @@ function actionRow(...components) {
   return new ActionRowBuilder().addComponents(...components);
 }
 
+/**
+ * Build a string select menu ("dropdown") for an action row.
+ *
+ * @param {object} options
+ * @param {string} options.id Custom id of the select menu.
+ * @param {Array<{label:string,value:string,description?:string,default?:boolean,disabled?:boolean}>} options.options
+ * @param {string} [options.placeholder]
+ * @param {number} [options.minValues=1]
+ * @param {number} [options.maxValues=1]
+ * @param {boolean} [options.disabled=false]
+ * @returns {StringSelectMenuBuilder}
+ */
+function select({ id, options, placeholder, minValues = 1, maxValues = 1, disabled = false }) {
+  const menu = new StringSelectMenuBuilder().setCustomId(id);
+  if (placeholder) menu.setPlaceholder(String(placeholder).slice(0, 150));
+  menu.setMinValues(Math.max(0, minValues));
+  menu.setMaxValues(Math.max(1, maxValues));
+  // Discord cannot disable a single option, only the whole menu. When every
+  // option is flagged disabled the menu itself is disabled instead.
+  const source = (options || []).slice(0, 25);
+  const allDisabled = source.length > 0 && source.every(option => option.disabled);
+  if (disabled || allDisabled) menu.setDisabled(true);
+  const items = source.map(option => {
+    const built = new StringSelectMenuOptionBuilder()
+      .setLabel(String(option.label || 'Option').slice(0, 100))
+      .setValue(String(option.value || 'none').slice(0, 100));
+    if (option.description) built.setDescription(String(option.description).slice(0, 100));
+    if (option.default) built.setDefault(true);
+    return built;
+  });
+  if (!items.length) {
+    // An empty select menu is invalid; disable it and show a placeholder row.
+    menu.setDisabled(true);
+    items.push(new StringSelectMenuOptionBuilder().setLabel('No options available').setValue('none'));
+  }
+  menu.addOptions(items);
+  return menu;
+}
+
 function kvLines(pairs, options = {}) {
   const maxChars = options.maxChars ?? 1500;
   const lines = [];
@@ -431,6 +472,7 @@ module.exports = {
   infoCard,
   neutralCard,
   button,
+  select,
   actionRow,
   kvLines,
   ButtonStyle,

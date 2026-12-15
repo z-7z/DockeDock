@@ -6,13 +6,20 @@
  * Custom ID scheme: `<namespace>:<action>:<payload>` (payload may contain more colons).
  * Each namespace maps to a handler object:
  *   { button?(interaction, parts), select?(interaction, parts), modal?(interaction, parts) }
+ * where `parts` is `{ action, rest, payload }`.
+ *
+ * Every routed interaction is guaranteed to be acknowledged: if a handler
+ * forgets to answer, the router answers for it instead of letting Discord show
+ * "DockeDock didn't respond in time".
  */
 
 const { createLogger } = require('../utils/logger');
 const { UserError } = require('../utils/errors');
 const { reportInteractionError } = require('../utils/respond');
+const { isAcknowledged } = require('../utils/interact');
 
 const log = createLogger('Interactions');
+const ACK_WARN_MS = 2500;
 
 const handlers = new Map();
 
@@ -60,10 +67,38 @@ async function routeInteraction(interaction) {
     return true;
   }
 
+  const startedAt = Date.now();
+  let ackWarned = false;
+  const ackWatch = setTimeout(() => {
+    if (!isAcknowledged(interaction)) {
+      ackWarned = true;
+      log.warn(
+        `Interaction ${namespace}:${type}:${action} was not acknowledged within ${ACK_WARN_MS} ms (Discord limit is 3000 ms)`,
+      );
+    }
+  }, ACK_WARN_MS);
+  if (typeof ackWatch.unref === 'function') ackWatch.unref();
+
   try {
     await fn(interaction, { action, rest, payload });
   } catch (error) {
     await reportInteractionError(interaction, error, `${namespace}:${type}:${action}`);
+  } finally {
+    clearTimeout(ackWatch);
+  }
+
+  // Safety net: a handler that returned without answering would leave Discord
+  // spinning until the 3 second timeout. Answer for it so the user always gets
+  // a response instead of "DockeDock didn't respond in time".
+  if (!isAcknowledged(interaction) && typeof interaction.isRepliable === 'function' && interaction.isRepliable()) {
+    if (!ackWarned && Date.now() - startedAt > ACK_WARN_MS) {
+      log.warn(`Interaction ${namespace}:${type}:${action} finished without acknowledging the interaction`);
+    }
+    await reportInteractionError(
+      interaction,
+      new UserError('This component is no longer active. Run the command again to start a new panel.'),
+      `${namespace}:${type}:${action}:unacknowledged`,
+    );
   }
   return true;
 }
