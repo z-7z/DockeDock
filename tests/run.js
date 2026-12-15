@@ -510,9 +510,12 @@ async function main() {
     const loaded = commands.getCommands();
     const expected = [
       'ban', 'kick', 'warn', 'warnings', 'unwarn', 'timeout', 'delete',
+      'softban', 'unban', 'slowmode', 'lock', 'unlock', 'nick', 'clearwarns',
       'steal', 'automode', 'nsfw', 'role', 'unrole', 'mange-r',
       'infouser', 'infoserver', 'avatar', 'servericon', 'membercount', 'botinfo', 'uptime', 'ping', 'prefix',
+      'roleinfo', 'channelinfo', 'banner',
       'antiraid', 'call', 'kill', 'setlogs', 'help', 'protect', 'trustinvite',
+      '8ball', 'coinflip', 'dice', 'compliment',
     ];
     for (const name of expected) {
       assert.ok(loaded.has(name), `missing command ${name}`);
@@ -525,6 +528,181 @@ async function main() {
     assert.ok(categories.get('Moderation').length >= 7);
     assert.ok(categories.get('Information').length >= 8);
     assert.ok(categories.get('Protection').length >= 3);
+    assert.ok(categories.get('Fun').length >= 4);
+  });
+
+  await test('all command cards share the unified Docke yellow accent', async () => {
+    const types = ['success', 'error', 'warning', 'info', 'neutral'];
+    const colors = new Set();
+    for (const type of types) {
+      const json = ui.card({ type, title: 'T', body: 'B' }).toJSON();
+      assert.strictEqual(json.accent_color, 0xffd427, `${type} card must use the brand yellow`);
+      colors.add(json.accent_color);
+    }
+    assert.strictEqual(colors.size, 1, 'every card type must share one accent color');
+    const colorless = ui.card({ type: 'info', title: 'T', body: 'B', accentColor: false }).toJSON();
+    assert.strictEqual(colorless.accent_color, undefined, 'accentColor:false must produce a colorless container');
+  });
+
+  await test('card footer carries the version label and the title uses the Docke emoji once', async () => {
+    const json = ui.card({ type: 'info', title: 'Docke Help', body: 'Body', timestamp: true }).toJSON();
+    const text = JSON.stringify(json);
+    assert.ok(text.includes('DockeDock System'), 'footer brand missing');
+    assert.ok(text.includes('Docke v1.0'), 'version label missing from footer');
+    const titleNode = json.components[0];
+    const title = titleNode.content || titleNode.components?.[0]?.content || '';
+    assert.ok(title.startsWith('## '), 'title must be a heading');
+    assert.ok(title.includes('Docke'), 'title must include the brand mark');
+    const matches = title.match(/Docke/g) || [];
+    assert.ok(matches.length >= 1, 'title must include the Docke emoji');
+    const componentText = JSON.stringify(json);
+    assert.strictEqual((componentText.match(/:1582400428161630248>/g) || []).length, 1, 'emoji must appear exactly once');
+  });
+
+  await test('title falls back to plain text when the Docke emoji is unavailable', async () => {
+    ui.setDockeEmojiAvailable(false);
+    assert.ok(!ui.titleText('Docke Help').includes('<:Docke:'));
+    assert.ok(ui.titleText('Docke Help').startsWith('## Docke Help'));
+    ui.resetDockeEmojiAvailability();
+    ui.setDockeEmojiAvailable(true);
+    assert.ok(ui.titleText('Docke Help').includes('<:Docke:'));
+  });
+
+  await test('Docke emoji id can be swapped once the emoji is uploaded', async () => {
+    ui.setDockeEmoji('999999999999999999');
+    assert.ok(ui.titleText('X').includes('<:Docke:999999999999999999>'));
+    ui.resetDockeEmojiAvailability();
+    assert.ok(ui.titleText('X').includes(':1582400428161630248>'));
+  });
+
+  await test('presence rotates between "Docke Working In Your Job" and the server count', async () => {
+    const presence = require('../src/systems/presence');
+    presence._internal.reset();
+    const sent = [];
+    const client = {
+      user: { setPresence: data => sent.push(data) },
+      guilds: { cache: new Map([['a', {}], ['b', {}], ['c', {}]]) },
+    };
+    presence.setClient(client);
+    presence._internal.setIdleIndex(0);
+    assert.strictEqual(presence.idleText(), 'Docke Working In Your Job');
+    presence._internal.setIdleIndex(1);
+    assert.strictEqual(presence.idleText(), 'Docke Run In: 3');
+    presence.restoreIdlePresence();
+    assert.strictEqual(sent.length, 1);
+    assert.strictEqual(sent[0].activities[0].state, 'Docke Run In: 3');
+    assert.strictEqual(sent[0].activities[0].name, 'Custom Status');
+    assert.strictEqual(sent[0].activities[0].type, 4);
+    presence._internal.reset();
+  });
+
+  await test('presence shows "Docke Think.." while a command runs and returns to idle after', async () => {
+    const presence = require('../src/systems/presence');
+    presence._internal.reset();
+    const states = [];
+    const client = {
+      user: { setPresence: data => states.push(data.activities[0].state) },
+      guilds: { cache: new Map() },
+    };
+    presence.setClient(client);
+    presence._internal.setIdleIndex(0);
+    const release = presence.beginThinking('test');
+    assert.strictEqual(states[0], 'Docke Think..');
+    assert.strictEqual(presence.getActiveCount(), 1);
+    // Two concurrent operations only release the idle presence once.
+    const release2 = presence.beginThinking('test2');
+    release();
+    assert.strictEqual(presence.getActiveCount(), 1);
+    release2();
+    assert.strictEqual(presence.getActiveCount(), 0);
+    await new Promise(resolve => setTimeout(resolve, presence.THINK_MIN_VISIBLE_MS + 100));
+    assert.ok(states.includes('Docke Working In Your Job'), 'idle presence must return after thinking');
+    presence._internal.reset();
+  });
+
+  await test('branding uploads the Docke emoji as an application emoji when missing', async () => {
+    const branding = require('../src/systems/branding');
+    const ui = require('../src/utils/ui');
+    branding._test.resetForTests();
+    ui.resetDockeEmojiAvailability();
+    let created = null;
+    const client = {
+      application: {
+        id: 'app1',
+        emojis: {
+          fetch: async () => new Map(),
+          create: async payload => {
+            created = payload;
+            return { id: '777777777777777777', name: payload.name };
+          },
+        },
+      },
+      emojis: { cache: new Map() },
+      guilds: { cache: new Map() },
+    };
+    const available = await branding.refreshDockeEmojiAvailability(client);
+    assert.strictEqual(available, true);
+    assert.ok(created, 'application emoji should be created from the bundled asset');
+    assert.strictEqual(created.name, 'Docke');
+    assert.ok(Buffer.isBuffer(created.attachment) && created.attachment.length > 0, 'asset bytes must be uploaded');
+    assert.ok(ui.titleText('X').includes('777777777777777777'), 'title must use the uploaded emoji');
+    branding._test.resetForTests();
+    ui.resetDockeEmojiAvailability();
+  });
+
+  await test('branding reuses an existing application emoji instead of uploading again', async () => {
+    const branding = require('../src/systems/branding');
+    branding._test.resetForTests();
+    let createCalls = 0;
+    const existing = { id: '888888888888888888', name: 'Docke' };
+    const client = {
+      application: {
+        id: 'app1',
+        emojis: {
+          fetch: async () => new Map([[existing.id, existing]]),
+          create: async () => {
+            createCalls += 1;
+            return existing;
+          },
+        },
+      },
+      emojis: { cache: new Map() },
+      guilds: { cache: new Map() },
+    };
+    const available = await branding.refreshDockeEmojiAvailability(client);
+    assert.strictEqual(available, true);
+    assert.strictEqual(createCalls, 0, 'existing application emoji must be reused');
+    branding._test.resetForTests();
+    ui.resetDockeEmojiAvailability();
+  });
+
+  await test('branding falls back to a guild upload when application emojis are unavailable', async () => {
+    const branding = require('../src/systems/branding');
+    const baseline = ui.getDockeEmoji();
+    branding._test.resetForTests();
+    const uploads = [];
+    const guild = {
+      id: 'guild-emoji-1',
+      name: 'Emoji Server',
+      premiumTier: 0,
+      emojis: {
+        cache: new Map(),
+        create: async payload => {
+          uploads.push(payload);
+          return { id: '666666666666666666', name: payload.name };
+        },
+      },
+      members: { me: { permissions: { has: () => true } } },
+    };
+    const client = { emojis: { cache: new Map() }, guilds: { cache: new Map([[guild.id, guild]]) } };
+    const available = await branding.refreshDockeEmojiAvailability(client);
+    assert.strictEqual(available, true);
+    assert.strictEqual(uploads.length, 1, 'guild upload fallback should run once');
+    assert.strictEqual(uploads[0].name, 'Docke');
+    assert.ok(ui.titleText('Y').includes('666666666666666666'));
+    branding._test.resetForTests();
+    ui.resetDockeEmojiAvailability();
+    if (baseline) ui.setDockeEmoji(baseline);
   });
 
   await test('role manager guard blocks @everyone, managed and higher roles', async () => {

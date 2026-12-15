@@ -20,7 +20,7 @@ const { beginThinking } = require('./presence');
 
 const log = createLogger('Commands');
 
-const CATEGORY_ORDER = ['Moderation', 'Roles', 'Protection', 'Information', 'Utility', 'Server Management'];
+const CATEGORY_ORDER = ['Moderation', 'Roles', 'Protection', 'Information', 'Utility', 'Server Management', 'Fun'];
 
 const commands = new Map(); // name -> command
 const aliases = new Map(); // alias -> name
@@ -222,6 +222,9 @@ async function handleMessage(message, client) {
     isOwner: isOwner(message.author.id),
   };
 
+  // Every command shows the thinking presence while it runs so the bot feels
+  // responsive and alive (Docke Think.. -> Docke Processing.. -> ...).
+  const releaseThinking = beginThinking(command.name);
   try {
     await command.execute(ctx);
   } catch (error) {
@@ -232,6 +235,8 @@ async function handleMessage(message, client) {
     } else {
       await reportCommandError(message, error, command.name);
     }
+  } finally {
+    releaseThinking();
   }
   return true;
 }

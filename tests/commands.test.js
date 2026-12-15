@@ -311,6 +311,106 @@ async function main() {
     assert.ok(text.includes('Not configured'));
   });
 
+  await run('fun commands render cards', async () => {
+    const guild = makeGuild();
+    const cases = [
+      ['8ball', 'Will the server grow?'],
+      ['coinflip', ''],
+      ['dice', '3'],
+      ['compliment', ''],
+    ];
+    for (const [name, args] of cases) {
+      const cmd = commands.getCommand(name);
+      const ctx = makeCtx(cmd, args, guild);
+      // eslint-disable-next-line no-await-in-loop
+      await cmd.execute(ctx);
+      assert.ok(ctx.payloads.length >= 1, `${name} did not reply`);
+      assertValidCardPayload(ctx.payloads[0]);
+    }
+  });
+
+  await run('dice rejects out-of-range counts', async () => {
+    const cmd = commands.getCommand('dice');
+    const ctx = makeCtx(cmd, '50', makeGuild());
+    await cmd.execute(ctx);
+    const text = JSON.stringify(assertValidCardPayload(ctx.payloads[0]));
+    assert.ok(text.includes('between'));
+  });
+
+  await run('roleinfo and channelinfo render for targets', async () => {
+    const guild = makeGuild();
+    const role = guild.roles.cache.get('500000000000000001');
+    role.permissions = { has: () => false, toArray: () => ['ViewChannel', 'SendMessages'] };
+    role.hexColor = '#ffd427';
+    role.members = new Map();
+    role.createdTimestamp = new Date('2021-01-01T00:00:00Z').getTime();
+    const roleCtx = makeCtx(commands.getCommand('roleinfo'), '<@&500000000000000001>', guild);
+    await commands.getCommand('roleinfo').execute(roleCtx);
+    assertValidCardPayload(roleCtx.payloads[0]);
+
+    const channel = {
+      id: '900000000000000001',
+      name: 'general',
+      type: 0,
+      parent: { name: 'Info' },
+      createdTimestamp: new Date('2021-02-01T00:00:00Z').getTime(),
+      rateLimitPerUser: 5,
+      nsfw: false,
+      topic: 'Testing channel',
+    };
+    guild.channels.cache.set(channel.id, channel);
+    const channelCtx = makeCtx(commands.getCommand('channelinfo'), `<#${channel.id}>`, guild);
+    await commands.getCommand('channelinfo').execute(channelCtx);
+    const text = JSON.stringify(assertValidCardPayload(channelCtx.payloads[0]));
+    assert.ok(text.includes('general'));
+  });
+
+  await run('banner reports missing banner gracefully', async () => {
+    const guild = makeGuild({ bannerURL: () => null });
+    const cmd = commands.getCommand('banner');
+    const serverCtx = makeCtx(cmd, 'server', guild);
+    await cmd.execute(serverCtx);
+    const text = JSON.stringify(assertValidCardPayload(serverCtx.payloads[0]));
+    assert.ok(text.includes('does not have a server banner'));
+  });
+
+  await run('steal requires a target and explains usage', async () => {
+    const guild = makeGuild({ id: 'g-steal' });
+    guild.emojis.create = async () => ({ id: '555555555555555555', name: 'stolen', animated: false });
+    const cmd = commands.getCommand('steal');
+    const ctx = makeCtx(cmd, '', guild);
+    await assert.rejects(() => cmd.execute(ctx), /Provide an emoji/i);
+  });
+
+  await run('lock and unlock persist the locked state', async () => {
+    const guild = makeGuild({ id: 'g-lock' });
+    const overwrites = new Map();
+    const channel = {
+      id: '910000000000000001',
+      name: 'chat',
+      type: 0,
+      permissionOverwrites: {
+        cache: {
+          get: id => overwrites.get(id),
+        },
+        edit: async (target, patch) => {
+          overwrites.set(target.id || guild.id, { allow: { bitfield: 0n }, deny: { bitfield: 0n } });
+        },
+      },
+      permissionsFor: () => ({ has: () => true }),
+    };
+    guild.channels.cache.set(channel.id, channel);
+    const lockCtx = makeCtx(commands.getCommand('lock'), `<#${channel.id}>`, guild);
+    await commands.getCommand('lock').execute(lockCtx);
+    assertValidCardPayload(lockCtx.payloads[0]);
+    const { getSetting } = require('../src/systems/settings');
+    assert.ok(getSetting('g-lock', `lock_state:${channel.id}`, null), 'lock state must be saved');
+    const unlockCtx = makeCtx(commands.getCommand('unlock'), `<#${channel.id}>`, guild);
+    await commands.getCommand('unlock').execute(unlockCtx);
+    assertValidCardPayload(unlockCtx.payloads[0]);
+    assert.strictEqual(getSetting('g-lock', `lock_state:${channel.id}`, null), null);
+  });
+
   await run('delete rejects invalid count', async () => {
     const guild = makeGuild({ id: 'g-del' });
     const cmd = commands.getCommand('delete');

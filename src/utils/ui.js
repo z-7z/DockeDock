@@ -31,17 +31,38 @@ const {
 const DOCKE_EMOJI_ID = '1582400428161630248';
 const DOCKE_EMOJI = `<:Docke:${DOCKE_EMOJI_ID}>`;
 const FOOTER_BRAND = 'DockeDock System';
+const VERSION_LABEL = 'Docke v1.0';
 
 // 0 = unknown, 1 = available, -1 = unavailable. Defaults to available so the
 // branded title is used until the bot positively knows the emoji is missing.
 let emojiState = 0;
 
+// The active mention. branding.js updates this when it finds or uploads the
+// Docke emoji (the uploaded emoji has its own generated ID).
+let activeEmoji = DOCKE_EMOJI;
+
 function setDockeEmojiAvailable(available) {
   emojiState = available ? 1 : -1;
 }
 
+/** Point the title at a specific Docke emoji by id or by full <:name:id> mention. */
+function setDockeEmoji(emojiOrId) {
+  if (!emojiOrId) return;
+  const value = String(emojiOrId);
+  if (/^<a?:[A-Za-z0-9_]+:\d+>$/.test(value)) {
+    activeEmoji = value;
+  } else if (/^\d+$/.test(value)) {
+    activeEmoji = `<:Docke:${value}>`;
+  }
+}
+
+function getDockeEmoji() {
+  return activeEmoji;
+}
+
 function resetDockeEmojiAvailability() {
   emojiState = 0;
+  activeEmoji = DOCKE_EMOJI;
 }
 
 function isDockeEmojiAvailable() {
@@ -50,15 +71,20 @@ function isDockeEmojiAvailable() {
 
 function titleText(title) {
   const clean = String(title || 'DockeDock').replace(/\s+/g, ' ').trim().slice(0, 80) || 'DockeDock';
-  return isDockeEmojiAvailable() ? `## ${DOCKE_EMOJI} ${clean}` : `## ${clean}`;
+  return isDockeEmojiAvailable() ? `## ${activeEmoji} ${clean}` : `## ${clean}`;
 }
 
+// One unified brand color for every card: the Docke yellow (#FFD427).
+// Using a single accent everywhere keeps the look consistent and avoids the
+// harsh green/red/orange mix. Status is conveyed by the card content and by
+// the "This action cannot be undone" style warnings, not by color.
+const DOCKEDOCK_YELLOW = 0xffd427;
 const COLORS = {
-  success: 0x57f287, // green
-  error: 0xed4245, // red
-  warning: 0xfee75c, // amber / yellow
-  info: 0xe67e22, // dark orange
-  neutral: 0x95a5a6, // gray
+  success: DOCKEDOCK_YELLOW,
+  error: DOCKEDOCK_YELLOW,
+  warning: DOCKEDOCK_YELLOW,
+  info: DOCKEDOCK_YELLOW,
+  neutral: DOCKEDOCK_YELLOW,
 };
 
 const DEFAULT_TITLES = {
@@ -179,15 +205,23 @@ function validateCard(card) {
  * @param {Array} [options.rows] ActionRowBuilder instances
  * @param {boolean} [options.timestamp]
  * @param {string|false} [options.footer]
- * @param {number} [options.accentColor]
+ * @param {number|false|null} [options.accentColor] false/null for a colorless card
  * @returns {ContainerBuilder}
  */
 function card(options = {}) {
   const type = options.type && COLORS[options.type] !== undefined ? options.type : 'info';
   const title = options.title || DEFAULT_TITLES[type];
-  const accentColor = typeof options.accentColor === 'number' ? options.accentColor : COLORS[type];
+  // Accent color: brand yellow by default; pass `accentColor: false` (or null)
+  // to send a colorless container, or a number to override.
+  const accentColor =
+    options.accentColor === false || options.accentColor === null
+      ? null
+      : typeof options.accentColor === 'number'
+        ? options.accentColor
+        : COLORS[type];
 
-  const container = new ContainerBuilder().setAccentColor(accentColor);
+  const container = new ContainerBuilder();
+  if (accentColor !== null) container.setAccentColor(accentColor);
 
   const titleComponent = new TextDisplayBuilder().setContent(titleText(title));
 
@@ -217,7 +251,8 @@ function card(options = {}) {
 
   // Clamp text blocks to the shared Components V2 text budget.
   const footerEnabled = options.footer !== false;
-  const footerText = typeof options.footer === 'string' ? options.footer : FOOTER_BRAND;
+  const footerText =
+    typeof options.footer === 'string' ? options.footer : `${FOOTER_BRAND} • ${VERSION_LABEL}`;
   const footerLine = footerEnabled
     ? `-# ${footerText}${options.timestamp ? ` • ${timestampMarkup()}` : ''}`
     : '';
@@ -331,11 +366,15 @@ module.exports = {
   DOCKE_EMOJI,
   DOCKE_EMOJI_ID,
   FOOTER_BRAND,
+  VERSION_LABEL,
+  DOCKEDOCK_YELLOW,
   COLORS,
   DEFAULT_TITLES,
   MAX_COMPONENTS,
   MAX_TEXT_BUDGET,
   setDockeEmojiAvailable,
+  setDockeEmoji,
+  getDockeEmoji,
   resetDockeEmojiAvailability,
   isDockeEmojiAvailable,
   titleText,

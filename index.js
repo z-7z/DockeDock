@@ -53,7 +53,7 @@ function buildClient() {
     partials: [Partials.Channel],
     presence: {
       status: 'online',
-      activities: [{ name: 'DockeDock Ready', type: ActivityType.Playing }],
+      activities: [{ name: 'Custom Status', state: 'Docke Working In Your Job', type: ActivityType.Custom }],
     },
     allowedMentions: { parse: [], users: [], roles: [], repliedUser: false },
   });

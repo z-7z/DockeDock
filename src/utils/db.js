@@ -474,6 +474,10 @@ function removeWarning(guildId, id) {
   return safeDb(db => db.removeWarning(guildId, id), false);
 }
 
+function clearWarnings(guildId, userId) {
+  return safeDb(db => db.clearWarnings(guildId, userId), 0);
+}
+
 module.exports = {
   initDatabase,
   getDatabase,
@@ -498,4 +502,5 @@ module.exports = {
   getWarning,
   getWarningById,
   removeWarning,
+  clearWarnings,
 };
