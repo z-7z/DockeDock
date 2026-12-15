@@ -26,6 +26,8 @@ const KEYS = {
   TRAP_MRBEST_ENABLED: 'trap_mrbest_enabled',
   TRAP_HACKERS_ENABLED: 'trap_hackers_enabled',
   TRAP_HACKERS_DURATION: 'trap_hackers_duration_seconds',
+  WELCOME_CHANNEL: 'welcome_channel_id',
+  WELCOME_MESSAGE: 'welcome_message',
 };
 
 function getSetting(guildId, key, fallback = null) {
@@ -171,6 +173,24 @@ function setHackersBanDurationSeconds(guildId, seconds) {
   return setSetting(guildId, KEYS.TRAP_HACKERS_DURATION, Number(seconds) || 0);
 }
 
+function getWelcomeChannelId(guildId) {
+  const value = getSetting(guildId, KEYS.WELCOME_CHANNEL, null);
+  return typeof value === 'string' && value.length ? value : null;
+}
+
+function setWelcomeChannelId(guildId, channelId) {
+  return setSetting(guildId, KEYS.WELCOME_CHANNEL, channelId || null);
+}
+
+function getWelcomeMessage(guildId) {
+  const value = getSetting(guildId, KEYS.WELCOME_MESSAGE, null);
+  return typeof value === 'string' && value.trim().length ? value.trim() : null;
+}
+
+function setWelcomeMessage(guildId, message) {
+  return setSetting(guildId, KEYS.WELCOME_MESSAGE, message || null);
+}
+
 function getStealFormat(guildId) {
   const value = getSetting(guildId, KEYS.STEAL_FORMAT, null);
   if (typeof value === 'string' && value.trim().length && value.trim().length <= 80) return value.trim();
@@ -204,6 +224,10 @@ module.exports = {
   setPrefix,
   getStealFormat,
   setStealFormat,
+  getWelcomeChannelId,
+  setWelcomeChannelId,
+  getWelcomeMessage,
+  setWelcomeMessage,
   isTrapEnabled,
   setTrapEnabled,
   getTrapSpamChannelId,

@@ -32,6 +32,8 @@ require('./src/systems/rolemgr');
 require('./src/systems/nsfw');
 require('./src/systems/traps');
 require('./src/systems/say');
+require('./src/systems/giveaway');
+require('./src/systems/polls');
 
 const log = createLogger('DockeDock');
 

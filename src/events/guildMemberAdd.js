@@ -2,6 +2,7 @@
 
 const { handleMemberAdd } = require('../systems/antiraid');
 const { isTempBanned } = require('../systems/traps');
+const { sendWelcomeMessage } = require('../systems/welcome');
 const { createLogger } = require('../utils/logger');
 
 const log = createLogger('GuildMemberAdd');
@@ -26,6 +27,14 @@ module.exports = {
       }
     } catch (error) {
       log.debug('Temporary ban rejoin check failed', error);
+    }
+    // v1.9: welcome message for human members (best effort, never throws).
+    if (member?.guild && member.user && !member.user.bot) {
+      try {
+        await sendWelcomeMessage(member);
+      } catch (error) {
+        log.debug('Welcome message failed', error);
+      }
     }
     await handleMemberAdd(member);
   },

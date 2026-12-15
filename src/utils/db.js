@@ -47,6 +47,15 @@ function createMemoryStore() {
   const trapLog = []; // { id, guildId, userId, username, action, detail, createdAt }
   let trapLogSeq = 0;
   let warningSeq = 0;
+  // v1.9: giveaways, polls and reminders.
+  const giveaways = new Map(); // id -> row
+  let giveawaySeq = 0;
+  const giveawayEntries = new Map(); // `${giveawayId}:${userId}` -> row
+  const polls = new Map(); // id -> row
+  let pollSeq = 0;
+  const pollVotes = new Map(); // `${pollId}:${userId}` -> row
+  const reminders = new Map(); // id -> row
+  let reminderSeq = 0;
 
   const pair = (guildId, value) => `${guildId}:${value}`;
 
@@ -229,6 +238,167 @@ function createMemoryStore() {
         if (trapLog[i].guild_id === guildId) trapLog.splice(i, 1);
       }
     },
+
+    // ------------------------------------------------ v1.9 giveaways
+    createGiveaway(guildId, entry = {}) {
+      giveawaySeq += 1;
+      const id = Number(entry.id) || giveawaySeq;
+      const row = {
+        id,
+        guild_id: guildId,
+        channel_id: entry.channelId ? String(entry.channelId) : null,
+        message_id: entry.messageId ? String(entry.messageId) : null,
+        host_id: entry.hostId ? String(entry.hostId) : null,
+        prize: String(entry.prize || '').slice(0, 200),
+        winners: Math.max(1, Math.min(50, Number(entry.winners) || 1)),
+        ends_at: Number(entry.endsAt) || 0,
+        required_role: entry.requiredRole ? String(entry.requiredRole) : null,
+        required_days: Math.max(0, Number(entry.requiredDays) || 0),
+        status: String(entry.status || 'active'),
+        created_at: Number(entry.createdAt) || Date.now(),
+        ended_at: entry.endedAt ? Number(entry.endedAt) : null,
+        winner_ids: Array.isArray(entry.winnerIds) ? entry.winnerIds.map(String) : [],
+      };
+      giveaways.set(id, row);
+      return row;
+    },
+    getGiveaway(id) {
+      return giveaways.get(Number(id)) || null;
+    },
+    updateGiveaway(id, patch = {}) {
+      const row = giveaways.get(Number(id));
+      if (!row) return null;
+      Object.assign(row, patch);
+      return row;
+    },
+    listGiveaways(guildId, status = null) {
+      return [...giveaways.values()].filter(
+        row => row.guild_id === guildId && (!status || row.status === status),
+      );
+    },
+    listAllActiveGiveaways() {
+      return [...giveaways.values()].filter(row => row.status === 'active');
+    },
+    addGiveawayEntry(giveawayId, userId, username) {
+      const key = `${giveawayId}:${userId}`;
+      if (giveawayEntries.has(key)) return false;
+      giveawayEntries.set(key, {
+        giveaway_id: Number(giveawayId),
+        user_id: String(userId),
+        username: username ? String(username).slice(0, 100) : null,
+        created_at: Date.now(),
+      });
+      return true;
+    },
+    removeGiveawayEntry(giveawayId, userId) {
+      return giveawayEntries.delete(`${giveawayId}:${userId}`);
+    },
+    hasGiveawayEntry(giveawayId, userId) {
+      return giveawayEntries.has(`${giveawayId}:${userId}`);
+    },
+    listGiveawayEntries(giveawayId) {
+      return [...giveawayEntries.values()].filter(row => row.giveaway_id === Number(giveawayId));
+    },
+    countGiveawayEntries(giveawayId) {
+      return [...giveawayEntries.values()].filter(row => row.giveaway_id === Number(giveawayId)).length;
+    },
+
+    // --------------------------------------------------- v1.9 polls
+    createPoll(guildId, entry = {}) {
+      pollSeq += 1;
+      const id = Number(entry.id) || pollSeq;
+      const row = {
+        id,
+        guild_id: guildId,
+        channel_id: entry.channelId ? String(entry.channelId) : null,
+        message_id: entry.messageId ? String(entry.messageId) : null,
+        host_id: entry.hostId ? String(entry.hostId) : null,
+        question: String(entry.question || '').slice(0, 200),
+        options: Array.isArray(entry.options) ? entry.options.map(opt => String(opt).slice(0, 100)) : [],
+        multi: Boolean(entry.multi),
+        status: String(entry.status || 'open'),
+        created_at: Number(entry.createdAt) || Date.now(),
+        closed_at: entry.closedAt ? Number(entry.closedAt) : null,
+      };
+      polls.set(id, row);
+      return row;
+    },
+    getPoll(id) {
+      return polls.get(Number(id)) || null;
+    },
+    updatePoll(id, patch = {}) {
+      const row = polls.get(Number(id));
+      if (!row) return null;
+      Object.assign(row, patch);
+      return row;
+    },
+    listPolls(guildId, status = null) {
+      return [...polls.values()]
+        .filter(row => row.guild_id === guildId && (!status || row.status === status))
+        .sort((a, b) => b.created_at - a.created_at);
+    },
+    setPollVote(pollId, userId, optionIndex) {
+      const key = `${pollId}:${userId}`;
+      pollVotes.set(key, {
+        poll_id: Number(pollId),
+        user_id: String(userId),
+        option_index: Number(optionIndex),
+        created_at: Date.now(),
+      });
+      return true;
+    },
+    clearPollVote(pollId, userId) {
+      return pollVotes.delete(`${pollId}:${userId}`);
+    },
+    getPollVote(pollId, userId) {
+      return pollVotes.get(`${pollId}:${userId}`) || null;
+    },
+    listPollVotes(pollId) {
+      return [...pollVotes.values()].filter(row => row.poll_id === Number(pollId));
+    },
+
+    // ------------------------------------------------ v1.9 reminders
+    createReminder(guildId, entry = {}) {
+      reminderSeq += 1;
+      const id = Number(entry.id) || reminderSeq;
+      const row = {
+        id,
+        guild_id: guildId,
+        channel_id: entry.channelId ? String(entry.channelId) : null,
+        user_id: entry.userId ? String(entry.userId) : null,
+        text: String(entry.text || '').slice(0, 400),
+        remind_at: Number(entry.remindAt) || 0,
+        status: String(entry.status || 'pending'),
+        created_at: Number(entry.createdAt) || Date.now(),
+        sent_at: entry.sentAt ? Number(entry.sentAt) : null,
+      };
+      reminders.set(id, row);
+      return row;
+    },
+    getReminder(id) {
+      return reminders.get(Number(id)) || null;
+    },
+    updateReminder(id, patch = {}) {
+      const row = reminders.get(Number(id));
+      if (!row) return null;
+      Object.assign(row, patch);
+      return row;
+    },
+    listReminders(guildId, userId = null) {
+      return [...reminders.values()]
+        .filter(row => row.guild_id === guildId && row.status === 'pending' && (!userId || row.user_id === String(userId)))
+        .sort((a, b) => a.remind_at - b.remind_at);
+    },
+    listAllPendingReminders() {
+      return [...reminders.values()].filter(row => row.status === 'pending').sort((a, b) => a.remind_at - b.remind_at);
+    },
+    cancelReminder(guildId, userId, id) {
+      const row = reminders.get(Number(id));
+      if (!row || row.guild_id !== guildId || row.user_id !== String(userId) || row.status !== 'pending') return false;
+      row.status = 'cancelled';
+      return true;
+    },
+
     close() {},
   };
 }
@@ -322,6 +492,69 @@ class SqliteStore {
         created_at INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_trap_log_guild ON trap_log (guild_id, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS giveaways (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id TEXT NOT NULL,
+        channel_id TEXT,
+        message_id TEXT,
+        host_id TEXT,
+        prize TEXT NOT NULL,
+        winners INTEGER NOT NULL DEFAULT 1,
+        ends_at INTEGER NOT NULL,
+        required_role TEXT,
+        required_days INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at INTEGER NOT NULL,
+        ended_at INTEGER,
+        winner_ids TEXT NOT NULL DEFAULT '[]'
+      );
+      CREATE INDEX IF NOT EXISTS idx_giveaways_status ON giveaways (status, ends_at);
+      CREATE INDEX IF NOT EXISTS idx_giveaways_guild ON giveaways (guild_id, status);
+
+      CREATE TABLE IF NOT EXISTS giveaway_entries (
+        giveaway_id INTEGER NOT NULL,
+        user_id TEXT NOT NULL,
+        username TEXT,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (giveaway_id, user_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS polls (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id TEXT NOT NULL,
+        channel_id TEXT,
+        message_id TEXT,
+        host_id TEXT,
+        question TEXT NOT NULL,
+        options TEXT NOT NULL DEFAULT '[]',
+        multi INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'open',
+        created_at INTEGER NOT NULL,
+        closed_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_polls_guild ON polls (guild_id, status);
+
+      CREATE TABLE IF NOT EXISTS poll_votes (
+        poll_id INTEGER NOT NULL,
+        user_id TEXT NOT NULL,
+        option_index INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (poll_id, user_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS reminders (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id TEXT NOT NULL,
+        channel_id TEXT,
+        user_id TEXT NOT NULL,
+        text TEXT NOT NULL,
+        remind_at INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        created_at INTEGER NOT NULL,
+        sent_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_reminders_due ON reminders (status, remind_at);
     `);
   }
 
@@ -573,6 +806,332 @@ class SqliteStore {
     this.db.prepare('DELETE FROM trap_log WHERE guild_id = ?').run(guildId);
   }
 
+  // --------------------------------------------------- v1.9 giveaways
+
+  _giveawayRow(row) {
+    if (!row) return null;
+    let winnerIds = [];
+    try {
+      winnerIds = JSON.parse(row.winner_ids || '[]');
+    } catch {
+      winnerIds = [];
+    }
+    return {
+      id: Number(row.id),
+      guild_id: row.guild_id,
+      channel_id: row.channel_id,
+      message_id: row.message_id,
+      host_id: row.host_id,
+      prize: row.prize,
+      winners: Number(row.winners) || 1,
+      ends_at: Number(row.ends_at) || 0,
+      required_role: row.required_role || null,
+      required_days: Number(row.required_days) || 0,
+      status: row.status || 'active',
+      created_at: Number(row.created_at) || 0,
+      ended_at: row.ended_at ? Number(row.ended_at) : null,
+      winner_ids: Array.isArray(winnerIds) ? winnerIds.map(String) : [],
+    };
+  }
+
+  createGiveaway(guildId, entry = {}) {
+    const info = this.db
+      .prepare(
+        `INSERT INTO giveaways (guild_id, channel_id, message_id, host_id, prize, winners, ends_at, required_role, required_days, status, created_at, ended_at, winner_ids)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        guildId,
+        entry.channelId ? String(entry.channelId) : null,
+        entry.messageId ? String(entry.messageId) : null,
+        entry.hostId ? String(entry.hostId) : null,
+        String(entry.prize || '').slice(0, 200),
+        Math.max(1, Math.min(50, Number(entry.winners) || 1)),
+        Number(entry.endsAt) || 0,
+        entry.requiredRole ? String(entry.requiredRole) : null,
+        Math.max(0, Number(entry.requiredDays) || 0),
+        String(entry.status || 'active'),
+        Number(entry.createdAt) || Date.now(),
+        entry.endedAt ? Number(entry.endedAt) : null,
+        JSON.stringify(Array.isArray(entry.winnerIds) ? entry.winnerIds.map(String) : []),
+      );
+    return this.getGiveaway(Number(info.lastInsertRowid));
+  }
+
+  getGiveaway(id) {
+    return this._giveawayRow(this.db.prepare('SELECT * FROM giveaways WHERE id = ?').get(Number(id)));
+  }
+
+  updateGiveaway(id, patch = {}) {
+    const current = this.getGiveaway(id);
+    if (!current) return null;
+    const next = { ...current, ...patch };
+    this.db
+      .prepare(
+        `UPDATE giveaways SET
+           channel_id = ?, message_id = ?, host_id = ?, prize = ?, winners = ?, ends_at = ?,
+           required_role = ?, required_days = ?, status = ?, ended_at = ?, winner_ids = ?
+         WHERE id = ?`,
+      )
+      .run(
+        next.channel_id ? String(next.channel_id) : null,
+        next.message_id ? String(next.message_id) : null,
+        next.host_id ? String(next.host_id) : null,
+        String(next.prize || '').slice(0, 200),
+        Math.max(1, Math.min(50, Number(next.winners) || 1)),
+        Number(next.ends_at) || 0,
+        next.required_role ? String(next.required_role) : null,
+        Math.max(0, Number(next.required_days) || 0),
+        String(next.status || 'active'),
+        next.ended_at ? Number(next.ended_at) : null,
+        JSON.stringify(Array.isArray(next.winner_ids) ? next.winner_ids.map(String) : []),
+        Number(id),
+      );
+    return this.getGiveaway(id);
+  }
+
+  listGiveaways(guildId, status = null) {
+    const rows = status
+      ? this.db.prepare('SELECT * FROM giveaways WHERE guild_id = ? AND status = ? ORDER BY id DESC').all(guildId, status)
+      : this.db.prepare('SELECT * FROM giveaways WHERE guild_id = ? ORDER BY id DESC').all(guildId);
+    return rows.map(row => this._giveawayRow(row));
+  }
+
+  listAllActiveGiveaways() {
+    return this.db
+      .prepare("SELECT * FROM giveaways WHERE status = 'active' ORDER BY ends_at ASC")
+      .all()
+      .map(row => this._giveawayRow(row));
+  }
+
+  addGiveawayEntry(giveawayId, userId, username) {
+    const info = this.db
+      .prepare('INSERT OR IGNORE INTO giveaway_entries (giveaway_id, user_id, username, created_at) VALUES (?, ?, ?, ?)')
+      .run(Number(giveawayId), String(userId), username ? String(username).slice(0, 100) : null, Date.now());
+    return info.changes > 0;
+  }
+
+  removeGiveawayEntry(giveawayId, userId) {
+    const info = this.db
+      .prepare('DELETE FROM giveaway_entries WHERE giveaway_id = ? AND user_id = ?')
+      .run(Number(giveawayId), String(userId));
+    return info.changes > 0;
+  }
+
+  hasGiveawayEntry(giveawayId, userId) {
+    const row = this.db
+      .prepare('SELECT 1 AS found FROM giveaway_entries WHERE giveaway_id = ? AND user_id = ?')
+      .get(Number(giveawayId), String(userId));
+    return Boolean(row);
+  }
+
+  listGiveawayEntries(giveawayId) {
+    return this.db
+      .prepare('SELECT * FROM giveaway_entries WHERE giveaway_id = ? ORDER BY created_at ASC')
+      .all(Number(giveawayId));
+  }
+
+  countGiveawayEntries(giveawayId) {
+    const row = this.db
+      .prepare('SELECT COUNT(*) AS total FROM giveaway_entries WHERE giveaway_id = ?')
+      .get(Number(giveawayId));
+    return Number(row?.total) || 0;
+  }
+
+  // --------------------------------------------------------- v1.9 polls
+
+  _pollRow(row) {
+    if (!row) return null;
+    let options = [];
+    try {
+      options = JSON.parse(row.options || '[]');
+    } catch {
+      options = [];
+    }
+    return {
+      id: Number(row.id),
+      guild_id: row.guild_id,
+      channel_id: row.channel_id,
+      message_id: row.message_id,
+      host_id: row.host_id,
+      question: row.question,
+      options: Array.isArray(options) ? options : [],
+      multi: Boolean(row.multi),
+      status: row.status || 'open',
+      created_at: Number(row.created_at) || 0,
+      closed_at: row.closed_at ? Number(row.closed_at) : null,
+    };
+  }
+
+  createPoll(guildId, entry = {}) {
+    const options = Array.isArray(entry.options) ? entry.options.map(opt => String(opt).slice(0, 100)) : [];
+    const info = this.db
+      .prepare(
+        `INSERT INTO polls (guild_id, channel_id, message_id, host_id, question, options, multi, status, created_at, closed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        guildId,
+        entry.channelId ? String(entry.channelId) : null,
+        entry.messageId ? String(entry.messageId) : null,
+        entry.hostId ? String(entry.hostId) : null,
+        String(entry.question || '').slice(0, 200),
+        JSON.stringify(options),
+        entry.multi ? 1 : 0,
+        String(entry.status || 'open'),
+        Number(entry.createdAt) || Date.now(),
+        entry.closedAt ? Number(entry.closedAt) : null,
+      );
+    return this.getPoll(Number(info.lastInsertRowid));
+  }
+
+  getPoll(id) {
+    return this._pollRow(this.db.prepare('SELECT * FROM polls WHERE id = ?').get(Number(id)));
+  }
+
+  updatePoll(id, patch = {}) {
+    const current = this.getPoll(id);
+    if (!current) return null;
+    const next = { ...current, ...patch };
+    this.db
+      .prepare(
+        `UPDATE polls SET channel_id = ?, message_id = ?, host_id = ?, question = ?, options = ?, multi = ?, status = ?, closed_at = ?
+         WHERE id = ?`,
+      )
+      .run(
+        next.channel_id ? String(next.channel_id) : null,
+        next.message_id ? String(next.message_id) : null,
+        next.host_id ? String(next.host_id) : null,
+        String(next.question || '').slice(0, 200),
+        JSON.stringify(Array.isArray(next.options) ? next.options : []),
+        next.multi ? 1 : 0,
+        String(next.status || 'open'),
+        next.closed_at ? Number(next.closed_at) : null,
+        Number(id),
+      );
+    return this.getPoll(id);
+  }
+
+  listPolls(guildId, status = null) {
+    const rows = status
+      ? this.db.prepare('SELECT * FROM polls WHERE guild_id = ? AND status = ? ORDER BY id DESC').all(guildId, status)
+      : this.db.prepare('SELECT * FROM polls WHERE guild_id = ? ORDER BY id DESC').all(guildId);
+    return rows.map(row => this._pollRow(row));
+  }
+
+  setPollVote(pollId, userId, optionIndex) {
+    this.db
+      .prepare(
+        `INSERT INTO poll_votes (poll_id, user_id, option_index, created_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(poll_id, user_id) DO UPDATE SET option_index = excluded.option_index, created_at = excluded.created_at`,
+      )
+      .run(Number(pollId), String(userId), Number(optionIndex), Date.now());
+    return true;
+  }
+
+  clearPollVote(pollId, userId) {
+    const info = this.db
+      .prepare('DELETE FROM poll_votes WHERE poll_id = ? AND user_id = ?')
+      .run(Number(pollId), String(userId));
+    return info.changes > 0;
+  }
+
+  getPollVote(pollId, userId) {
+    return (
+      this.db
+        .prepare('SELECT * FROM poll_votes WHERE poll_id = ? AND user_id = ?')
+        .get(Number(pollId), String(userId)) || null
+    );
+  }
+
+  listPollVotes(pollId) {
+    return this.db.prepare('SELECT * FROM poll_votes WHERE poll_id = ? ORDER BY created_at ASC').all(Number(pollId));
+  }
+
+  // ----------------------------------------------------- v1.9 reminders
+
+  _reminderRow(row) {
+    if (!row) return null;
+    return {
+      id: Number(row.id),
+      guild_id: row.guild_id,
+      channel_id: row.channel_id,
+      user_id: row.user_id,
+      text: row.text,
+      remind_at: Number(row.remind_at) || 0,
+      status: row.status || 'pending',
+      created_at: Number(row.created_at) || 0,
+      sent_at: row.sent_at ? Number(row.sent_at) : null,
+    };
+  }
+
+  createReminder(guildId, entry = {}) {
+    const info = this.db
+      .prepare(
+        `INSERT INTO reminders (guild_id, channel_id, user_id, text, remind_at, status, created_at, sent_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        guildId,
+        entry.channelId ? String(entry.channelId) : null,
+        entry.userId ? String(entry.userId) : null,
+        String(entry.text || '').slice(0, 400),
+        Number(entry.remindAt) || 0,
+        String(entry.status || 'pending'),
+        Number(entry.createdAt) || Date.now(),
+        entry.sentAt ? Number(entry.sentAt) : null,
+      );
+    return this.getReminder(Number(info.lastInsertRowid));
+  }
+
+  getReminder(id) {
+    return this._reminderRow(this.db.prepare('SELECT * FROM reminders WHERE id = ?').get(Number(id)));
+  }
+
+  updateReminder(id, patch = {}) {
+    const current = this.getReminder(id);
+    if (!current) return null;
+    const next = { ...current, ...patch };
+    this.db
+      .prepare('UPDATE reminders SET channel_id = ?, user_id = ?, text = ?, remind_at = ?, status = ?, sent_at = ? WHERE id = ?')
+      .run(
+        next.channel_id ? String(next.channel_id) : null,
+        next.user_id ? String(next.user_id) : null,
+        String(next.text || '').slice(0, 400),
+        Number(next.remind_at) || 0,
+        String(next.status || 'pending'),
+        next.sent_at ? Number(next.sent_at) : null,
+        Number(id),
+      );
+    return this.getReminder(id);
+  }
+
+  listReminders(guildId, userId = null) {
+    const rows = userId
+      ? this.db
+        .prepare("SELECT * FROM reminders WHERE guild_id = ? AND user_id = ? AND status = 'pending' ORDER BY remind_at ASC")
+        .all(guildId, String(userId))
+      : this.db
+        .prepare("SELECT * FROM reminders WHERE guild_id = ? AND status = 'pending' ORDER BY remind_at ASC")
+        .all(guildId);
+    return rows.map(row => this._reminderRow(row));
+  }
+
+  listAllPendingReminders() {
+    return this.db
+      .prepare("SELECT * FROM reminders WHERE status = 'pending' ORDER BY remind_at ASC")
+      .all()
+      .map(row => this._reminderRow(row));
+  }
+
+  cancelReminder(guildId, userId, id) {
+    const info = this.db
+      .prepare("UPDATE reminders SET status = 'cancelled' WHERE id = ? AND guild_id = ? AND user_id = ? AND status = 'pending'")
+      .run(Number(id), guildId, String(userId));
+    return info.changes > 0;
+  }
+
   close() {
     try {
       this.db.pragma('wal_checkpoint(TRUNCATE)');
@@ -782,6 +1341,104 @@ function clearTrapLog(guildId) {
   );
 }
 
+// ------------------------------------------------ v1.9 convenience wrappers
+
+function createGiveaway(guildId, entry) {
+  return safeDb(db => db.createGiveaway(guildId, entry), null);
+}
+
+function getGiveaway(id) {
+  return safeDb(db => db.getGiveaway(id), null);
+}
+
+function updateGiveaway(id, patch) {
+  return safeDb(db => db.updateGiveaway(id, patch), null);
+}
+
+function listGiveaways(guildId, status = null) {
+  return safeDb(db => db.listGiveaways(guildId, status), []);
+}
+
+function listAllActiveGiveaways() {
+  return safeDb(db => db.listAllActiveGiveaways(), []);
+}
+
+function addGiveawayEntry(giveawayId, userId, username) {
+  return safeDb(db => db.addGiveawayEntry(giveawayId, userId, username), false);
+}
+
+function removeGiveawayEntry(giveawayId, userId) {
+  return safeDb(db => db.removeGiveawayEntry(giveawayId, userId), false);
+}
+
+function hasGiveawayEntry(giveawayId, userId) {
+  return safeDb(db => db.hasGiveawayEntry(giveawayId, userId), false);
+}
+
+function listGiveawayEntries(giveawayId) {
+  return safeDb(db => db.listGiveawayEntries(giveawayId), []);
+}
+
+function countGiveawayEntries(giveawayId) {
+  return safeDb(db => db.countGiveawayEntries(giveawayId), 0);
+}
+
+function createPoll(guildId, entry) {
+  return safeDb(db => db.createPoll(guildId, entry), null);
+}
+
+function getPoll(id) {
+  return safeDb(db => db.getPoll(id), null);
+}
+
+function updatePoll(id, patch) {
+  return safeDb(db => db.updatePoll(id, patch), null);
+}
+
+function listPolls(guildId, status = null) {
+  return safeDb(db => db.listPolls(guildId, status), []);
+}
+
+function setPollVote(pollId, userId, optionIndex) {
+  return safeDb(db => db.setPollVote(pollId, userId, optionIndex), false);
+}
+
+function clearPollVote(pollId, userId) {
+  return safeDb(db => db.clearPollVote(pollId, userId), false);
+}
+
+function getPollVote(pollId, userId) {
+  return safeDb(db => db.getPollVote(pollId, userId), null);
+}
+
+function listPollVotes(pollId) {
+  return safeDb(db => db.listPollVotes(pollId), []);
+}
+
+function createReminder(guildId, entry) {
+  return safeDb(db => db.createReminder(guildId, entry), null);
+}
+
+function getReminder(id) {
+  return safeDb(db => db.getReminder(id), null);
+}
+
+function updateReminder(id, patch) {
+  return safeDb(db => db.updateReminder(id, patch), null);
+}
+
+function listReminders(guildId, userId = null) {
+  return safeDb(db => db.listReminders(guildId, userId), []);
+}
+
+function listAllPendingReminders() {
+  return safeDb(db => db.listAllPendingReminders(), []);
+}
+
+function cancelReminder(guildId, userId, id) {
+  return safeDb(db => db.cancelReminder(guildId, userId, id), false);
+}
+
 module.exports = {
   initDatabase,
   getDatabase,
@@ -818,4 +1475,29 @@ module.exports = {
   addTrapLog,
   listTrapLog,
   clearTrapLog,
+  // v1.9
+  createGiveaway,
+  getGiveaway,
+  updateGiveaway,
+  listGiveaways,
+  listAllActiveGiveaways,
+  addGiveawayEntry,
+  removeGiveawayEntry,
+  hasGiveawayEntry,
+  listGiveawayEntries,
+  countGiveawayEntries,
+  createPoll,
+  getPoll,
+  updatePoll,
+  listPolls,
+  setPollVote,
+  clearPollVote,
+  getPollVote,
+  listPollVotes,
+  createReminder,
+  getReminder,
+  updateReminder,
+  listReminders,
+  listAllPendingReminders,
+  cancelReminder,
 };

@@ -7,6 +7,8 @@ const { startSweeper } = require('../systems/cleanup');
 const { startSweeper: startRoleManagerSweeper } = require('../systems/rolemgr');
 const { startRaidExpiryWatcher } = require('../systems/antiraid');
 const { startTempBanWatcher } = require('../systems/traps');
+const { startGiveawayWatcher } = require('../systems/giveaway');
+const { startReminderWatcher } = require('../systems/reminders');
 const config = require('../config');
 
 const log = createLogger('Ready');
@@ -58,6 +60,8 @@ module.exports = {
     startRoleManagerSweeper(client);
     startRaidExpiryWatcher(client);
     startTempBanWatcher(client);
+    startGiveawayWatcher(client);
+    startReminderWatcher(client);
 
     log.info('DockeDock is ready. Prefix commands are active.');
   },
