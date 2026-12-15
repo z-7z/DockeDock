@@ -36,6 +36,8 @@ module.exports = {
       card({
         type: 'neutral',
         title: 'Docke 8-Ball',
+        icon: 'fun',
+        iconGuild: ctx.guild?.id,
         body: `**Question**\n${escapeText(question, 300)}\n\n**Answer**\n${answer}`,
         timestamp: true,
       }),

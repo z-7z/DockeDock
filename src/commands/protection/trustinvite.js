@@ -32,6 +32,8 @@ module.exports = {
         card({
           type: 'info',
           title: 'Docke Trusted Invites',
+          icon: 'info',
+          iconGuild: guild?.id,
           body: trusted.length
             ? trusted.map(r => `- \`${r.code}\``).join('\n')
             : 'No trusted invites are configured for this server.',
@@ -66,6 +68,8 @@ module.exports = {
         card({
           type: 'success',
           title: 'Docke Finished',
+          icon: 'safe',
+          iconGuild: guild?.id,
           blocks: [kvLines([['Trusted Invite', `\`${code}\``], ['Result', 'Automode will not remove this invite.']])],
           timestamp: true,
         }),
@@ -95,6 +99,8 @@ module.exports = {
         card({
           type: 'success',
           title: 'Docke Finished',
+          icon: 'trash',
+          iconGuild: guild?.id,
           blocks: [kvLines([['Trusted Invite', `\`${code}\``], ['Result', 'Removed from the trusted list.']])],
           timestamp: true,
         }),

@@ -54,6 +54,8 @@ module.exports = {
       card({
         type: 'info',
         title: 'Docke User Info',
+        icon: 'user',
+        iconGuild: ctx.guild?.id,
         thumbnail: avatar,
         blocks: [kvLines(lines), roleList].filter(Boolean),
         timestamp: true,

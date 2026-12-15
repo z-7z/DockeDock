@@ -23,6 +23,8 @@ function statusCard(guild) {
   return card({
     type: enabled ? 'success' : 'neutral',
     title: 'Docke Anti-Raid',
+    icon: 'shield',
+    iconGuild: guild?.id,
     blocks: [
       kvLines([
         ['Anti-Raid', enabled ? 'Enabled' : 'Disabled'],
@@ -126,6 +128,8 @@ module.exports = {
         card({
           type: 'info',
           title: 'Docke Trusted Bots',
+          icon: 'info',
+          iconGuild: guild?.id,
           body: allowed.length
             ? allowed.map(row => `- <@${row.bot_id}> \`${row.bot_id}\``).join('\n')
             : 'No trusted bots are configured for this server.',

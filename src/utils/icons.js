@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Docke 3D Fluency icons (v1.4).
+ * Docke 3D Fluency icons (v1.4, extended in v1.6).
  *
  * The bot ships a small set of 3D Fluency style icons (assets/icons/*.png).
  * At startup they are uploaded as Discord application emojis (with a guild
@@ -21,6 +21,14 @@ const ICONS = {
   trash: { key: 'trash', name: 'DockeTrash', file: 'trash.png', description: 'Deleted messages' },
   stats: { key: 'stats', name: 'DockeStats', file: 'stats.png', description: 'Statistics and reports' },
   safe: { key: 'safe', name: 'DockeSafe', file: 'safe.png', description: 'Safe • clean' },
+  // v1.6: five more icons in the same 3D Fluency style.
+  megaphone: { key: 'megaphone', name: 'DockeMegaphone', file: 'megaphone.png', description: 'Announcements • owner messages' },
+  crown: { key: 'crown', name: 'DockeCrown', file: 'crown.png', description: 'Server owner' },
+  gear: { key: 'gear', name: 'DockeGear', file: 'gear.png', description: 'Settings • configuration' },
+  info: { key: 'info', name: 'DockeInfo', file: 'info.png', description: 'Information • help' },
+  fun: { key: 'fun', name: 'DockeFun', file: 'fun.png', description: 'Fun commands' },
+  clock: { key: 'clock', name: 'DockeClock', file: 'clock.png', description: 'Time • latency • timeouts' },
+  user: { key: 'user', name: 'DockeUser', file: 'user.png', description: 'Members • users' },
 };
 
 const mentions = new Map(); // key -> '<:DockeShield:123456789>' (application emojis: work everywhere)

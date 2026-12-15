@@ -34,7 +34,7 @@ const { icon: getIconMark } = require('./icons');
 const DOCKE_EMOJI_ID = '1582400428161630248';
 const DOCKE_EMOJI = `<:Docke:${DOCKE_EMOJI_ID}>`;
 const FOOTER_BRAND = 'DockeDock System';
-const VERSION_LABEL = 'Docke v1.5';
+const VERSION_LABEL = 'Docke v1.6';
 
 // 0 = unknown, 1 = available, -1 = unavailable. Defaults to available so the
 // branded title is used until the bot positively knows the emoji is missing.
@@ -408,9 +408,18 @@ function neutralCard(body, title, extra = {}) {
   return card({ type: 'neutral', title: title || DEFAULT_TITLES.neutral, body, ...extra });
 }
 
-/** Buttons (no emoji in labels, ever) */
-function button({ id, label, style = ButtonStyle.Secondary, disabled = false, url }) {
-  const builder = new ButtonBuilder().setLabel(label).setStyle(style);
+/**
+ * Buttons (no emoji in labels, ever).
+ *
+ * v1.6 rule: every interactive button is **grey** (`ButtonStyle.Secondary`).
+ * Blue, green and red styles are intentionally ignored so the whole bot looks
+ * uniform. Link buttons (with `url`) keep the link style Discord requires.
+ */
+function button({ id, label, style, disabled = false, url }) {
+  void style;
+  const builder = new ButtonBuilder()
+    .setLabel(label)
+    .setStyle(url ? ButtonStyle.Link : ButtonStyle.Secondary);
   if (url) {
     builder.setURL(url);
   } else {
@@ -419,6 +428,9 @@ function button({ id, label, style = ButtonStyle.Secondary, disabled = false, ur
   if (disabled) builder.setDisabled(true);
   return builder;
 }
+
+/** The only button style allowed for interactive buttons (grey). */
+const BUTTON_STYLE = ButtonStyle.Secondary;
 
 function actionRow(...components) {
   return new ActionRowBuilder().addComponents(...components);
@@ -507,6 +519,7 @@ module.exports = {
   infoCard,
   neutralCard,
   button,
+  BUTTON_STYLE,
   select,
   actionRow,
   kvLines,

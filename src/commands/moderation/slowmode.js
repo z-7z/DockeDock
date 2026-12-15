@@ -40,6 +40,8 @@ module.exports = {
         card({
           type: 'info',
           title: 'Docke Slowmode',
+          icon: 'clock',
+          iconGuild: guild.id,
           body: kvLines([
             ['Channel', channel?.id ? `<#${channel.id}>` : 'Current channel'],
             ['Current Slowmode', describeSlowmode(current)],
@@ -68,6 +70,8 @@ module.exports = {
         card({
           type: 'info',
           title: 'Docke Slowmode',
+          icon: 'clock',
+          iconGuild: guild.id,
           body: kvLines([
             ['Channel', `<#${resolved.id}>`],
             ['Current Slowmode', describeSlowmode(resolved.rateLimitPerUser || 0)],

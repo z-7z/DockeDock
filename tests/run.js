@@ -549,7 +549,7 @@ async function main() {
     const json = ui.card({ type: 'info', title: 'Docke Help', body: 'Body', timestamp: true }).toJSON();
     const text = JSON.stringify(json);
     assert.ok(text.includes('DockeDock System'), 'footer brand missing');
-    assert.ok(text.includes('Docke v1.5'), 'version label missing from footer');
+    assert.ok(text.includes('Docke v1.6'), 'version label missing from footer');
     const titleNode = json.components[0];
     const title = titleNode.content || titleNode.components?.[0]?.content || '';
     assert.ok(title.startsWith('## '), 'title must be a heading');
@@ -598,7 +598,7 @@ async function main() {
     assert.strictEqual(json.components[1].spacing, 2, 'the header divider must use Large spacing');
     const check = ui.validateCard(json);
     assert.ok(check.componentsOk && check.textOk);
-    assert.ok(JSON.stringify(json).includes('Docke v1.5'));
+    assert.ok(JSON.stringify(json).includes('Docke v1.6'));
   });
 
   await test('v1.2 subtitle option renders a small header line under the title', async () => {
@@ -2025,7 +2025,10 @@ async function main() {
   // ------------------------------------------------------------ v1.4: icons + Trap Room
   await test('3D Fluency icon assets are bundled and small enough for Discord', async () => {
     const icons = require('../src/utils/icons');
-    const assets = ['shield', 'deny', 'trash', 'stats', 'safe'];
+    const assets = [
+      'shield', 'deny', 'trash', 'stats', 'safe',
+      'megaphone', 'crown', 'gear', 'info', 'fun', 'clock', 'user',
+    ];
     for (const key of assets) {
       const def = icons.iconDefinition(key);
       assert.ok(def, `icon ${key} must be defined`);
@@ -2035,6 +2038,7 @@ async function main() {
       const bytes = fs.statSync(file).size;
       assert.ok(bytes > 0 && bytes < 256 * 1024, `${def.file} must fit the 256 KB Discord emoji limit (${bytes} B)`);
     }
+    assert.strictEqual(icons.listIcons().length, assets.length, 'every bundled icon must be registered');
     assert.strictEqual(new Set(icons.listIcons().map(i => i.name)).size, assets.length, 'icon names must be unique');
   });
 
@@ -2096,11 +2100,12 @@ async function main() {
     assert.strictEqual(inputs[1].required, true);
   });
 
-  await test('v1.5: .say owner message card shows the owner, the link and only the Docke title emoji', async () => {
+  await test('v1.6: .say owner message card has no owner picture, no link, plain owner name and the crown icon', async () => {
     const say = require('../src/systems/say');
     const icons = require('../src/utils/icons');
     icons.resetIcons();
-    icons.setIcon('shield', '333333333333333333');
+    icons.setIcon('crown', '333333333333333333');
+    icons.setIcon('megaphone', '444444444444444444');
     const built = say.buildOwnerMessageCard({
       title: 'Server Update',
       description: 'Hello members, please read the rules.',
@@ -2116,9 +2121,17 @@ async function main() {
     const text = JSON.stringify(built);
     assert.ok(text.includes('Hello members, please read the rules.'), 'description must be shown');
     assert.ok(text.includes('OwnerName'), 'owner signature must be shown');
-    assert.ok(text.includes('https://dsc.gg/dockedock'), 'the official server link must be shown');
-    assert.ok(built.components[0].accessory?.media?.url === 'https://cdn.discordapp.com/avatars/1/a.png', 'the owner avatar is the thumbnail');
-    assert.ok(!text.includes('DockeShield') || text.includes('<:DockeShield:333333333333333333>'));
+    assert.ok(text.includes('— OwnerName'), 'the owner name must be a plain signature line (no bold, no user mention)');
+    assert.ok(!text.includes('<@'), 'the owner name must not be a mention');
+    assert.ok(!text.includes('https://dsc.gg/dockedock'), 'the official link must not be repeated on the owner message');
+    assert.ok(!text.includes('Official Server'), 'no official server block on the owner message');
+    assert.ok(!built.components[0].accessory, 'the owner picture (thumbnail) must not be shown');
+    assert.ok(!text.includes('avatars/1/a.png'), 'the owner avatar must not appear anywhere');
+    assert.ok(text.includes('<:DockeCrown:333333333333333333>'), 'the crown icon must mark the owner signature');
+    // The .say panel uses the megaphone and gear icons.
+    const panel = JSON.stringify(say.buildSayPanel('c1', { id: 'g1', name: 'Guild' }).toJSON());
+    assert.ok(panel.includes('<:DockeMegaphone:444444444444444444>'), 'the panel must use the megaphone icon');
+    assert.ok(panel.includes('DockeGear') || panel.includes('Docke'), 'the panel shows its icons in the description');
   });
 
   await test('v1.5: .say modal submit ACKs first, posts the owner message once, and rejects non-admins', async () => {
@@ -2185,7 +2198,8 @@ async function main() {
     assert.ok(posted.includes('Welcome'), 'the title must be posted');
     assert.ok(posted.includes('Please read the rules'), 'the description must be posted');
     assert.ok(posted.includes('BigBoss'), 'the message must speak as the server owner');
-    assert.ok(posted.includes('https://dsc.gg/dockedock'), 'the official link must be in the owner message');
+    assert.ok(!posted.includes('https://dsc.gg/dockedock'), 'the official link must not be repeated on the owner message');
+    assert.ok(!posted.includes('avatars/'), 'the owner picture must not be included');
     assert.ok(events.some(e => e.type === 'editReply'), 'the ephemeral ACK card is edited with the result');
 
     // Another administrator title with emoji characters gets only the Docke title emoji.
@@ -2244,7 +2258,7 @@ async function main() {
     assert.ok(text.includes('Docke Say'), 'panel title');
     assert.ok(text.includes('say:open:c-say'), 'panel must have the button that opens the modal');
     assert.ok(text.includes('Write Owner Message'));
-    assert.ok(text.includes('https://dsc.gg/dockedock'), 'panel must show the official link');
+    assert.ok(!text.includes('https://dsc.gg/dockedock'), 'the official link must not be repeated on the .say panel');
     await assert.rejects(() => cmd.execute(mkCtx(() => false)), /Administrator/, 'members must be refused');
   });
 
@@ -2275,7 +2289,7 @@ async function main() {
     assert.ok(presence.idlePhases().some(p => p.text.includes('dsc.gg/dockedock')), 'status rotation must include the official link');
   });
 
-  await test('v1.5: botinfo and help show the official server link', async () => {
+  await test('v1.6: the official link only appears in .botinfo and the status (not in .help)', async () => {
     const commands = require('../src/systems/commands');
     const guild = {
       id: 'g-link', name: 'Link Server', ownerId: 'o', memberCount: 2, premiumTier: 0,
@@ -2283,7 +2297,7 @@ async function main() {
       members: { me: { id: 'bot1', permissions: { has: () => true } } },
     };
     const channel = { id: 'c1', send: async () => ({ id: 'm' }) };
-    for (const name of ['botinfo', 'help']) {
+    const runCommand = async name => {
       const cmd = commands.getCommand(name);
       const payloads = [];
       const ctx = {
@@ -2291,11 +2305,15 @@ async function main() {
         guild, member: { id: 'm', permissions: { has: () => true } }, channel, author: { id: 'm' }, prefix: '.', command: cmd,
         rawArgs: '', args: [], isOwner: true, reply: async c => { payloads.push(c); return { id: 'x' }; },
       };
-      // eslint-disable-next-line no-await-in-loop
       await cmd.execute(ctx);
-      const text = JSON.stringify(payloads.map(p => p.toJSON()));
-      assert.ok(text.includes('dsc.gg/dockedock'), `${name} must show the official server link`);
-    }
+      return JSON.stringify(payloads.map(p => p.toJSON()));
+    };
+    const botinfoText = await runCommand('botinfo');
+    assert.ok(botinfoText.includes('https://dsc.gg/dockedock'), '.botinfo must show the official server link');
+    const helpText = await runCommand('help');
+    assert.ok(!helpText.includes('dsc.gg/dockedock'), '.help must not repeat the official server link');
+    const presence = require('../src/systems/presence');
+    assert.ok(presence.idlePhases().some(p => p.text.includes('dsc.gg/dockedock')), 'the status must show the official link');
   });
 
   await test('v1.5: .say is listed in the Server Management category', async () => {
@@ -2324,10 +2342,12 @@ async function main() {
       guilds: { cache: new Map() },
     };
     const applied = await branding.refreshDockeIcons(client);
-    assert.strictEqual(applied, 5, 'all five icons should be uploaded and registered');
+    const totalIcons = require('../src/utils/icons').listIcons().length;
+    assert.strictEqual(applied, totalIcons, 'every icon should be uploaded and registered');
+    assert.ok(totalIcons >= 12, 'the icon set must include the v1.6 additions');
     assert.deepStrictEqual(
       created.map(c => c.name).sort(),
-      ['DockeDeny', 'DockeSafe', 'DockeShield', 'DockeStats', 'DockeTrash'],
+      require('../src/utils/icons').listIcons().map(i => i.name).sort(),
     );
     assert.ok(created.every(c => Buffer.isBuffer(c.attachment) && c.attachment.length > 0), 'asset bytes must be uploaded');
     assert.ok(icons.icon('shield').includes('900000000000000001'));
@@ -2567,12 +2587,115 @@ async function main() {
       guilds: { cache: new Map([[guild.id, guild]]) },
     };
     const applied = await branding.refreshDockeIcons(client);
-    assert.strictEqual(applied, 5, 'every icon should be uploaded into the guild as a fallback');
+    assert.strictEqual(applied, require('../src/utils/icons').listIcons().length, 'every icon should be uploaded into the guild as a fallback');
     assert.ok(uploads.includes('DockeShield') && uploads.includes('DockeTrash'));
     assert.strictEqual(icons.icon('shield'), '', 'guild fallback icons must not be global');
     assert.ok(icons.icon('shield', guild.id).includes('DockeShield'), 'guild fallback icons work inside the guild');
     assert.strictEqual(icons.icon('shield', 'other-guild'), '');
     icons.resetIcons();
+  });
+
+  // ------------------------------------------------------------ v1.6: grey buttons + icons + link placement
+  await test('v1.6: every button is grey (Secondary) and link buttons keep the link style', async () => {
+    const ui = require('../src/utils/ui');
+    for (const style of [ui.ButtonStyle.Primary, ui.ButtonStyle.Success, ui.ButtonStyle.Danger, ui.ButtonStyle.Secondary, undefined]) {
+      const built = ui.button({ id: 'x', label: 'X', style }).toJSON();
+      assert.strictEqual(built.style, ui.ButtonStyle.Secondary, `button style must be grey (got ${built.style})`);
+    }
+    const link = ui.button({ id: 'y', label: 'Docs', url: 'https://example.com' }).toJSON();
+    assert.strictEqual(link.style, ui.ButtonStyle.Link, 'link buttons keep the link style');
+    assert.strictEqual(ui.BUTTON_STYLE, ui.ButtonStyle.Secondary);
+    // Real panel buttons from the bot follow the rule.
+    const cleanup = require('../src/systems/cleanup');
+    const say = require('../src/systems/say');
+    const traps = require('../src/systems/traps');
+    const cards = [
+      say.buildSayPanel('c1', { id: 'g1', name: 'Guild' }).toJSON(),
+      traps.renderTrapPanel({ id: 'g1', name: 'Guild', channels: { cache: new Map() } }, null).toJSON(),
+    ];
+    for (const built of cards) {
+      const styles = [];
+      const walk = node => {
+        if (!node || typeof node !== 'object') return;
+        if (node.type === 2 && node.style !== undefined) styles.push(node.style);
+        for (const value of Object.values(node)) {
+          if (Array.isArray(value)) value.forEach(walk);
+          else if (value && typeof value === 'object') walk(value);
+        }
+      };
+      walk(built);
+      assert.ok(styles.length > 0, 'panel must have buttons');
+      assert.ok(styles.every(style => style === ui.ButtonStyle.Secondary), `panel buttons must all be grey (got ${styles.join(',')})`);
+    }
+    void cleanup;
+  });
+
+  await test('v1.6: the icon set has 12 icons (5 v1.4 + 7 additions) and every icon is used in commands', async () => {
+    const icons = require('../src/utils/icons');
+    const names = icons.listIcons().map(def => def.name);
+    for (const expected of ['DockeShield', 'DockeDeny', 'DockeTrash', 'DockeStats', 'DockeSafe', 'DockeMegaphone', 'DockeCrown', 'DockeGear', 'DockeInfo', 'DockeFun', 'DockeClock', 'DockeUser']) {
+      assert.ok(names.includes(expected), `${expected} must be registered`);
+    }
+    // Every icon has a PNG asset in the bundled folder.
+    for (const def of icons.listIcons()) {
+      const file = path.join(icons.ICON_DIR, def.file);
+      assert.ok(fs.existsSync(file), `${def.file} must exist`);
+      assert.ok(fs.statSync(file).size < 256 * 1024, `${def.file} must fit Discord's emoji limit`);
+    }
+    // The new icons are referenced by the command cards.
+    const iconKeys = new Set(['shield', 'deny', 'trash', 'stats', 'safe', 'megaphone', 'crown', 'gear', 'info', 'fun', 'clock', 'user']);
+    const used = new Set();
+    const srcFiles = [];
+    const walk = dir => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (entry.name.endsWith('.js')) srcFiles.push(full);
+      }
+    };
+    walk(path.join(__dirname, '..', 'src', 'commands'));
+    walk(path.join(__dirname, '..', 'src', 'systems'));
+    const all = srcFiles.map(file => fs.readFileSync(file, 'utf8')).join('\n');
+    for (const match of all.matchAll(/\bicon\(\s*'([a-z]+)'|\bicon:\s*'([a-z]+)'|\biconGuild:/g)) {
+      const key = match[1] || match[2];
+      if (!key) continue;
+      assert.ok(iconKeys.has(key), `unknown icon key ${key}`);
+      used.add(key);
+    }
+    for (const key of ['megaphone', 'crown', 'gear', 'info', 'fun', 'clock', 'user']) {
+      assert.ok(used.has(key), `icon ${key} must be used by at least one command`);
+    }
+    assert.ok(used.size >= 10, `cards should use most of the icon set (used ${used.size})`);
+  });
+
+  await test('v1.6: the official link is limited to the status and .botinfo', async () => {
+    const say = require('../src/systems/say');
+    const icons = require('../src/utils/icons');
+    icons.resetIcons();
+    const panel = JSON.stringify(say.buildSayPanel('c1', { id: 'g1', name: 'Guild' }).toJSON());
+    const owner = JSON.stringify(say.buildOwnerMessageCard({ title: 'T', description: 'D', ownerName: 'O', guildId: 'g1' }).toJSON());
+    assert.ok(!panel.includes('dsc.gg/dockedock'), '.say panel must not carry the official link');
+    assert.ok(!owner.includes('dsc.gg/dockedock'), '.say owner message must not carry the official link');
+    const links = require('../src/utils/links');
+    assert.strictEqual(links.OFFICIAL_INVITE_URL, 'https://dsc.gg/dockedock');
+    const presence = require('../src/systems/presence');
+    assert.ok(presence.idlePhases().some(p => p.text.includes('dsc.gg/dockedock')), 'status keeps the official link');
+  });
+
+  await test('v1.6: .say owner message card has no picture and no user mention', async () => {
+    const say = require('../src/systems/say');
+    const built = say.buildOwnerMessageCard({
+      title: 'Title',
+      description: 'Body',
+      ownerName: 'Boss',
+      ownerAvatar: 'https://cdn.discordapp.com/avatars/1/a.png',
+      guildId: 'g1',
+    }).toJSON();
+    const text = JSON.stringify(built);
+    assert.ok(!text.includes('avatars/1/a.png'), 'the owner picture must not be used');
+    assert.ok(!built.components[0].accessory, 'no thumbnail accessory');
+    assert.ok(text.includes('— Boss'), 'owner name is a plain signature');
+    assert.ok(!text.includes('<@'), 'no user mention');
   });
 
   // ------------------------------------------------------------- done

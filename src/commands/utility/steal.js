@@ -200,6 +200,8 @@ async function handleFormatCommand(ctx, formatArg) {
       card({
         type: 'info',
         title: 'Docke Steal Format',
+        icon: 'gear',
+        iconGuild: ctx.guild?.id,
         body: '> Name format used for every stolen emoji.',
         blocks: [
           kvLines([
@@ -230,6 +232,8 @@ async function handleFormatCommand(ctx, formatArg) {
       card({
         type: 'success',
         title: 'Docke Finished',
+        icon: 'safe',
+        iconGuild: ctx.guild?.id,
         body: '> The steal naming format was reset to the default.',
         blocks: [kvLines([['Format', `\`${DEFAULT_STEAL_FORMAT}\``], ['Example', `\`${escapeText(example, 60)}\``]])],
         timestamp: true,
@@ -259,6 +263,8 @@ async function handleFormatCommand(ctx, formatArg) {
     card({
       type: 'success',
       title: 'Docke Finished',
+      icon: 'gear',
+      iconGuild: ctx.guild?.id,
       body: '> The steal naming format was updated.',
       blocks: [
         kvLines([
@@ -463,6 +469,8 @@ module.exports = {
       card({
         type: added.length ? 'success' : failed.length ? 'warning' : 'neutral',
         title: added.length ? 'Docke Finished' : 'Docke Info',
+        icon: added.length ? 'safe' : 'info',
+        iconGuild: ctx.guild?.id,
         body: added.length
           ? '> The emoji was copied into this server.'
           : '> No emoji was copied.',

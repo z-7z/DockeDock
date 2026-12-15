@@ -15,6 +15,8 @@ module.exports = {
       card({
         type: 'info',
         title: 'Docke Uptime',
+        icon: 'clock',
+        iconGuild: ctx.guild?.id,
         body: kvLines([
           ['Online For', uptime],
           ['Process Started', `<t:${Math.floor((Date.now() - (ctx.client.uptime || 0)) / 1000)}:f>`],

@@ -13,6 +13,8 @@ function statusCard(guild) {
   return card({
     type: enabled ? 'success' : 'neutral',
     title: 'Docke Automode',
+    icon: 'gear',
+    iconGuild: guild?.id,
     blocks: [
       kvLines([
         ['Automode', enabled ? 'Enabled' : 'Disabled'],

@@ -15,6 +15,8 @@ module.exports = {
       card({
         type: 'neutral',
         title: 'Docke Coin Flip',
+        icon: 'fun',
+        iconGuild: ctx.guild?.id,
         body: `> The coin landed on **${result}**.`,
         timestamp: true,
       }),

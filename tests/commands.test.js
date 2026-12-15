@@ -322,7 +322,10 @@ async function main() {
     assert.ok(text.includes('Docke Say'), 'panel title');
     assert.ok(text.includes('Write Owner Message'), 'panel button');
     assert.ok(text.includes('say:open:c1'), 'button custom id carries the channel');
-    assert.ok(text.includes('https://dsc.gg/dockedock'), 'official server link');
+    assert.ok(!text.includes('https://dsc.gg/dockedock'), 'the official link is not repeated on the .say panel');
+    // Every button is grey (style 2).
+    const buttons = JSON.stringify(payload).match(/"style":\d+/g) || [];
+    assert.ok(buttons.length > 0 && buttons.every(entry => entry === '"style":2'), `all buttons must be grey (got ${buttons.join(', ')})`);
     // Regular members (no Administrator) are refused.
     const memberCtx = makeCtx(cmd, '', guild);
     memberCtx.member = { ...memberCtx.member, permissions: { has: () => false, toArray: () => [] } };
