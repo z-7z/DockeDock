@@ -87,6 +87,8 @@ module.exports = {
     const result = card({
       type: 'success',
       title: 'Docke Finished',
+      icon: 'shield',
+      iconGuild: guild.id,
       blocks: [
         kvLines([
           ['Member', `${escapeText(target.user.username, 64)} (${target.id})`],

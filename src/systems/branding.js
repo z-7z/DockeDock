@@ -22,6 +22,7 @@ const path = require('node:path');
 const { PermissionFlagsBits } = require('discord.js');
 const { setDockeEmojiAvailable, setDockeEmoji, resetDockeEmojiAvailability } = require('../utils/ui');
 const { createLogger } = require('../utils/logger');
+const { ICON_DIR, listIcons, setIcon } = require('../utils/icons');
 
 const log = createLogger('Branding');
 
@@ -144,6 +145,138 @@ async function ensureGuildDockeEmoji(guild) {
   return created || null;
 }
 
+// ------------------------------------------------------------ 3D Fluency icons
+
+function readIconAsset(file) {
+  try {
+    return fs.readFileSync(path.join(ICON_DIR, file));
+  } catch (error) {
+    log.debug('3D Fluency icon asset could not be read', { file, error: error?.message || String(error) });
+    return null;
+  }
+}
+
+function findEmojiByName(collection, name) {
+  if (!collection) return null;
+  if (typeof collection.find === 'function') {
+    const found = collection.find(emoji => String(emoji?.name || '').toLowerCase() === String(name).toLowerCase());
+    if (found) return found;
+  }
+  if (typeof collection.values === 'function') {
+    for (const emoji of collection.values()) {
+      if (emoji && String(emoji.name || '').toLowerCase() === String(name).toLowerCase()) return emoji;
+    }
+  }
+  return null;
+}
+
+/**
+ * Upload (or reuse) the 3D Fluency icon set as application emojis.
+ * Returns a map key -> emoji-like ({ id, name }).
+ */
+async function ensureApplicationIcons(client) {
+  const resolved = new Map();
+  if (!client?.application?.emojis) return resolved;
+  let existing = null;
+  try {
+    existing = await client.application.emojis.fetch();
+  } catch (error) {
+    log.debug('Application emoji fetch failed for the 3D icons', { error: error?.message || String(error) });
+    return resolved;
+  }
+  for (const def of listIcons()) {
+    // eslint-disable-next-line no-await-in-loop
+    const found = findEmojiByName(existing, def.name);
+    if (found) {
+      resolved.set(def.key, found);
+      continue;
+    }
+    const asset = readIconAsset(def.file);
+    if (!asset) continue;
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      const created = await client.application.emojis.create({ attachment: asset, name: def.name });
+      resolved.set(def.key, created);
+      log.info('Uploaded a 3D Fluency icon as an application emoji', { icon: def.key, emojiId: created?.id });
+    } catch (error) {
+      log.debug('3D Fluency icon upload failed', { icon: def.key, error: error?.message || String(error) });
+    }
+  }
+  return resolved;
+}
+
+/**
+ * Upload the icon set into a single guild when application emojis are not
+ * available. Never throws; skips already present emojis and full slots.
+ */
+async function ensureGuildIcons(guild) {
+  const resolved = new Map();
+  if (!guild || !guild.emojis || typeof guild.emojis.create !== 'function') return resolved;
+  for (const def of listIcons()) {
+    // eslint-disable-next-line no-await-in-loop
+    const existing = findEmojiByName(guild.emojis.cache, def.name);
+    if (existing) {
+      resolved.set(def.key, existing);
+      continue;
+    }
+    const me = guild.members?.me;
+    if (!me || !me.permissions?.has(PermissionFlagsBits.ManageGuildExpressions)) continue;
+    const staticCount = [...(guild.emojis.cache?.values?.() || [])].filter(emoji => !emoji.animated).length;
+    const limits = { 0: 50, 1: 100, 2: 150, 3: 250 };
+    const limit = limits[guild.premiumTier] ?? 50;
+    if (staticCount >= limit - 10) {
+      // Keep headroom for member emojis; stop uploading icons when the pool is nearly full.
+      break;
+    }
+    const asset = readIconAsset(def.file);
+    if (!asset) continue;
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      const created = await guild.emojis.create({
+        attachment: asset,
+        name: def.name,
+        reason: 'DockeDock 3D Fluency icons (uploaded automatically)',
+      });
+      resolved.set(def.key, created);
+      log.info('Uploaded a 3D Fluency icon to a server', { guildId: guild.id, icon: def.key, emojiId: created?.id });
+    } catch (error) {
+      log.debug('Guild 3D icon upload failed', { guildId: guild.id, icon: def.key, error: error?.message || String(error) });
+    }
+  }
+  return resolved;
+}
+
+/**
+ * Make the 3D Fluency icon set available for `icons.icon(key)`.
+ * Application emojis first, then a guild upload fallback; on failure the icons
+ * stay empty and cards simply omit them.
+ */
+async function refreshDockeIcons(client) {
+  if (!client) return 0;
+  // Icon upload is best-effort: a failure never affects the main Docke emoji
+  // or the bot's startup.
+  let applied = 0;
+  const appIcons = await ensureApplicationIcons(client);
+  for (const [key, emoji] of appIcons) {
+    if (emoji && emoji.id && setIcon(key, emoji.id)) applied += 1;
+  }
+  // Application emojis work in every guild. Only the missing ones fall back
+  // to per-guild uploads (registered for that guild only, so a guild emoji is
+  // never rendered in another server).
+  const missing = listIcons().filter(def => !appIcons.has(def.key));
+  if (missing.length) {
+    for (const guild of client.guilds?.cache?.values?.() || []) {
+      // eslint-disable-next-line no-await-in-loop
+      const guildIcons = await ensureGuildIcons(guild);
+      for (const [key, emoji] of guildIcons) {
+        if (emoji?.id && setIcon(key, emoji.id, guild.id)) applied += 1;
+      }
+    }
+  }
+  if (applied) log.info('Docke 3D Fluency icons ready', { count: applied });
+  return applied;
+}
+
 /**
  * Called from the ready event. Returns true when the Docke emoji is available.
  */
@@ -194,6 +327,9 @@ function resetForTests() {
 
 module.exports = {
   refreshDockeEmojiAvailability,
+  refreshDockeIcons,
+  ensureApplicationIcons,
+  ensureGuildIcons,
   ensureApplicationEmoji,
   ensureGuildDockeEmoji,
   DOCKE_EMOJI_NAME,

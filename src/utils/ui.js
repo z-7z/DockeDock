@@ -29,11 +29,12 @@ const {
   MessageFlags,
   SeparatorSpacingSize,
 } = require('discord.js');
+const { icon: getIconMark } = require('./icons');
 
 const DOCKE_EMOJI_ID = '1582400428161630248';
 const DOCKE_EMOJI = `<:Docke:${DOCKE_EMOJI_ID}>`;
 const FOOTER_BRAND = 'DockeDock System';
-const VERSION_LABEL = 'Docke v1.3';
+const VERSION_LABEL = 'Docke v1.4';
 
 // 0 = unknown, 1 = available, -1 = unavailable. Defaults to available so the
 // branded title is used until the bot positively knows the emoji is missing.
@@ -71,9 +72,11 @@ function isDockeEmojiAvailable() {
   return emojiState >= 0;
 }
 
-function titleText(title) {
+function titleText(title, iconKey, guildId) {
   const clean = String(title || 'DockeDock').replace(/\s+/g, ' ').trim().slice(0, 80) || 'DockeDock';
-  return isDockeEmojiAvailable() ? `## ${activeEmoji} ${clean}` : `## ${clean}`;
+  const mark = iconKey ? getIconMark(iconKey, guildId) : '';
+  const suffix = mark ? `${mark} ${clean}` : clean;
+  return isDockeEmojiAvailable() ? `## ${activeEmoji} ${suffix}` : `## ${suffix}`;
 }
 
 // One unified brand color for every card: the Docke yellow (#FFD427).
@@ -200,6 +203,8 @@ function validateCard(card) {
  * @param {object} options
  * @param {'success'|'error'|'warning'|'info'|'neutral'} [options.type]
  * @param {string} [options.title]
+ * @param {string} [options.icon] 3D Fluency icon key (shield, deny, trash, stats, safe)
+ * @param {string} [options.iconGuild] guild id for a guild-uploaded icon (fallback)
  * @param {string} [options.body]
  * @param {string[]} [options.blocks] extra text display blocks (already formatted)
  * @param {string|{url:string, description?:string}} [options.thumbnail]
@@ -225,7 +230,8 @@ function card(options = {}) {
   const container = new ContainerBuilder();
   if (accentColor !== null) container.setAccentColor(accentColor);
 
-  const titleComponent = new TextDisplayBuilder().setContent(titleText(title));
+  // v1.4: optional 3D Fluency icon next to the title (after the Docke mark).
+  const titleComponent = new TextDisplayBuilder().setContent(titleText(title, options.icon, options.iconGuild));
 
   const thumbnail = normalizeMedia(options.thumbnail);
   if (thumbnail) {

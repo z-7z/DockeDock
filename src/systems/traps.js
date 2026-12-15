@@ -5,17 +5,19 @@
  *
  * Three protection traps:
  *
- *   spam   - "A spams trap": creates ONE open decoy room and posts a warning
- *            that anyone who writes there gets kicked. Any fresh message in the
- *            trap room (or by a flagged spammer inside the return window) is
- *            deleted immediately, and the author is kicked once. Old messages
- *            (older than the trap activation) are never touched. The owner can
- *            choose the room name; only one trap room is ever created.
+ *   spam   - "A spams trap": creates ONE open decoy room and posts a simple
+ *            stats card (members banned, messages deleted, ban log). Anyone who
+ *            writes there gets a TEMPORARY ban and their fresh message is
+ *            deleted immediately. Old messages (older than the trap activation)
+ *            are never touched. If the bot cannot ban (missing permission or
+ *            role too low), it deletes the offender's messages and posts a
+ *            "Docke Failed" notice instead. The owner can choose the room name;
+ *            only one trap room is ever created.
  *
  *   mrbest - "A mrbest trap": catches accounts that blast fake receipts or
  *            fake "free money" screenshots (4+ images in a burst, or 4+ images
- *            scattered across rooms in a short time). Moderators are alerted
- *            and can kick; the author's messages are removed.
+ *            scattered across rooms in a short time). The author's messages are
+ *            removed and the account gets a TEMPORARY ban (or "Docke Failed").
  *
  *   hackers- "A hackers trap": catches compromised accounts posting other
  *            servers' invites / NSFW links. Confirmed links are deleted and the
@@ -77,7 +79,12 @@ const {
   listTempBans,
   listAllTempBans,
   isTrustedInvite,
+  getTrapStats,
+  bumpTrapStats,
+  addTrapLog,
+  listTrapLog,
 } = require('../utils/db');
+const { icon } = require('../utils/icons');
 const { extractInviteCandidates, validateCandidates } = require('../utils/invites');
 const { hasPermission, botAbove } = require('../utils/discord');
 const { registerNamespace } = require('./interactions');
@@ -102,6 +109,16 @@ const MRBEST_KICK_COOLDOWN_MS = 10 * 60 * 1000;
 const HACKERS_DEFAULT_BAN_SECONDS = 24 * 60 * 60;
 const HACKERS_MAX_BAN_SECONDS = 7 * 24 * 60 * 60;
 const HACKERS_BAN_REASON = 'DockeDock hackers trap: compromised account posting invites or NSFW links';
+const MRBEST_KICK_REASON = 'DockeDock mrbest trap: image spam (fake receipts / fake money proofs)';
+const SPAM_FOLLOWUP_KICK_REASON = 'DockeDock spam trap: flagged account posted a new message';
+
+// v1.4: labels used by the trap room stats + ban log card.
+const TRAP_ACTION_LABELS = {
+  ban: 'Banned',
+  kick: 'Kicked',
+  delete: 'Messages deleted',
+  failed: 'Failed',
+};
 
 // Adult / NSFW site domains. Matching is anchored on the domain (a leading
 // boundary plus a dot TLD) so ordinary words like "xxx" or "hentai" in normal
@@ -127,17 +144,22 @@ const NSFW_URL_PATTERN = new RegExp(
   'i',
 );
 
-// Flagged spammers: userId -> { expiresAt, reason, kick }
-const flaggedSpammers = new Map(); // `${guildId}:${userId}` -> { expiresAt, reason, kicked }
+// Flagged spammers: `${guildId}:${userId}` -> { expiresAt, reason, banned, lastKickAt }
+const flaggedSpammers = new Map();
 // Image burst tracking: `${guildId}:${userId}` -> [timestamps...]
 const imageBursts = new Map();
 // Per-guild recent image spam action dedupe
 const lastMrbestAction = new Map(); // `${guildId}:${userId}` -> timestamp
-// Tracking for trap kicks to avoid duplicate audits
+// Tracking for trap bans to avoid duplicate actions/audits
 const trapKickMarks = new Map(); // `${guildId}:${userId}` -> timestamp
 
 function key(guildId, userId) {
   return `${guildId}:${userId}`;
+}
+
+/** Icon mention for a guild (application emoji first, guild upload fallback). */
+function guildIcon(guildId, name) {
+  return icon(name, guildId);
 }
 
 // Tiny per-guild cache so the hot per-message path does not hit SQLite four
@@ -227,7 +249,7 @@ async function createSpamTrap(guild, options = {}) {
       channel = await guild.channels.create({
         name: desiredName,
         type: ChannelType.GuildText,
-        topic: 'Write here and you will be kicked. This is a spam trap.',
+        topic: 'Write here and you will be banned. This is a spam trap.',
         reason: 'DockeDock spam trap room',
       });
     } catch (error) {
@@ -319,21 +341,250 @@ async function deleteSpamTrap(guild) {
   return { deleted };
 }
 
+/**
+ * v1.4: the Trap Room message was rebuilt into a simple stats card:
+ * how many members were banned, how many messages were deleted, and the
+ * latest ban log entries. It reads the live counters, so it is re-rendered
+ * every time a trap acts (see refreshTrapRoomCard).
+ */
 function buildTrapWarningCard(guild, channel) {
+  const stats = getTrapStats(guild.id);
+  const gid = guild?.id || null;
+  const shield = icon('shield', gid);
+  const trash = icon('trash', gid);
+  const deny = icon('deny', gid);
+  const statsIcon = icon('stats', gid);
+
+  const statLines = [
+    `${shield ? `${shield} ` : ''}**Members Banned**: ${stats.bans}`,
+    `${trash ? `${trash} ` : ''}**Messages Deleted**: ${stats.messages}`,
+  ];
+  if (stats.failed) statLines.push(`${deny ? `${deny} ` : ''}**Failed Bans**: ${stats.failed}`);
+
+  const logRows = listTrapLog(guild.id, 5);
+  const logLines = logRows.map(row => {
+    const label = TRAP_ACTION_LABELS[row.action] || 'Action';
+    const mark = row.action === 'ban' ? shield : row.action === 'failed' ? deny : row.action === 'delete' ? trash : '';
+    const who = row.username ? `${escapeText(row.username, 40)} (\`${row.user_id || 'unknown'}\`)` : `\`${row.user_id || 'unknown'}\``;
+    const when = row.created_at ? ` • <t:${Math.floor(Number(row.created_at) / 1000)}:R>` : '';
+    const detail = row.detail ? ` — ${escapeText(row.detail, 60)}` : '';
+    return `${mark ? `${mark} ` : ''}**${label}** — ${who}${detail}${when}`;
+  });
+
   return card({
     type: 'warning',
     title: 'Docke Trap Room',
-    body: `> This room is a **spam trap** in **${escapeText(guild.name, 100)}**.`,
+    icon: 'shield',
+    iconGuild: gid,
+    body: `> This room is a **spam trap** in **${escapeText(guild.name, 100)}**. Writing here gets you **banned**, and your messages are deleted.`,
     blocks: [
-      kvLines([
-        ['Rule', 'Anyone who writes a message here gets kicked from the server.'],
-        ['What gets removed', 'Only new messages posted in this room. Older messages are left untouched.'],
-        ['Why', 'If an account was compromised or starts spamming, it is separated from your members quickly.'],
-      ]),
+      `${statsIcon ? `${statsIcon} ` : ''}**Stats**\n${statLines.join('\n')}`,
+      `**Ban Log**\n${logLines.length ? logLines.join('\n') : '-# No bans recorded yet.'}`,
       '-# Do not write in this room unless you are staff testing the trap.',
     ],
     timestamp: true,
   });
+}
+
+/** Look up the trap room channel (cache first, then fetch). */
+async function resolveTrapChannel(guild, channelId) {
+  if (!guild || !channelId) return null;
+  let channel = guild.channels?.cache?.get?.(channelId) || null;
+  if (!channel && typeof guild.channels?.fetch === 'function') {
+    try {
+      channel = await guild.channels.fetch(channelId);
+    } catch {
+      channel = null;
+    }
+  }
+  return channel;
+}
+
+/**
+ * Re-render the Trap Room message after a trap action so its stats and ban
+ * log stay current. Best-effort: never throws, does nothing when the trap
+ * room or its message is not stored.
+ */
+async function refreshTrapRoomCard(guild) {
+  try {
+    const guildId = guild?.id;
+    if (!guildId) return false;
+    const channelId = getTrapSpamChannelId(guildId);
+    const messageId = getTrapSpamWarningMessageId(guildId);
+    if (!channelId || !messageId) return false;
+    const channel = await resolveTrapChannel(guild, channelId);
+    if (!channel?.messages?.fetch) return false;
+    let message = null;
+    try {
+      message = await channel.messages.fetch(messageId);
+    } catch {
+      message = null;
+    }
+    if (!message || typeof message.edit !== 'function') return false;
+    await message.edit(payloadFromCard(buildTrapWarningCard(guild, channel)));
+    return true;
+  } catch (error) {
+    log.debug('Could not refresh the Trap Room message', error);
+    return false;
+  }
+}
+
+/** Persist trap counters + the ban-log entry. Never throws. */
+function recordTrapAction(guild, entry = {}) {
+  const guildId = guild?.id;
+  if (!guildId) return;
+  try {
+    const deltas = {};
+    if (entry.banned) deltas.bans = 1;
+    if (entry.kicked) deltas.kicks = 1;
+    if (entry.messages) deltas.messages = Number(entry.messages) || 0;
+    if (entry.failed) deltas.failed = 1;
+    if (Object.keys(deltas).length) bumpTrapStats(guildId, deltas);
+    if (entry.action) {
+      addTrapLog(guildId, {
+        userId: entry.member?.id || null,
+        username: entry.member?.user?.username || entry.member?.username || 'Unknown',
+        action: entry.action,
+        detail: entry.detail || null,
+      });
+    }
+  } catch (error) {
+    log.debug('Could not record the trap action', error);
+  }
+}
+
+/**
+ * v1.4: ban a trap offender (temporary, lifted automatically) and store the
+ * temporary ban. Returns `{ ok, expiresAt, durationSeconds }` on success or
+ * `{ ok: false, error }` with a human-friendly reason when the bot cannot ban.
+ */
+async function banTrapMember(guild, member, reason) {
+  const me = guild?.members?.me;
+  if (!me) return { ok: false, error: 'I am not in this server.' };
+  if (!member?.id) return { ok: false, error: 'That member could not be resolved.' };
+  if (member.id === guild.ownerId) return { ok: false, error: 'I cannot ban the server owner.' };
+  if (member.id === me.id) return { ok: false, error: 'I cannot ban myself.' };
+  if (!hasPermission(me, PermissionFlagsBits.BanMembers)) {
+    return { ok: false, error: 'I am missing the **Ban Members** permission.' };
+  }
+  if (!botAbove(guild, member)) {
+    return { ok: false, error: "My highest role is not above that member's highest role." };
+  }
+  if (typeof guild.members?.ban !== 'function') {
+    return { ok: false, error: 'I cannot ban members in this server.' };
+  }
+  const durationSeconds = clampHackersDuration(getHackersBanDurationSeconds(guild.id));
+  const expiresAt = Date.now() + durationSeconds * 1000;
+  try {
+    markOwnAction(guild.id, 'ban', member.id);
+    await guild.members.ban(member.id, {
+      reason: `${reason} (temporary ${formatDuration(durationSeconds)})`,
+      deleteMessageSeconds: 0,
+    });
+    addTempBan(guild.id, member.id, expiresAt, reason, guild.client?.user?.id || null);
+    return { ok: true, expiresAt, durationSeconds };
+  } catch (error) {
+    log.warn('Trap ban failed', error);
+    return { ok: false, error: friendlyDiscordError(error) };
+  }
+}
+
+/**
+ * v1.4: try to ban the offender; on failure delete their recent messages and
+ * post the "Docke failed" notice. Returns
+ * `{ banned, failed, error, messagesDeleted }`.
+ */
+async function banOrFail(guild, member, { reason, channel, source, alreadyDeleted = 0, cleanupChannel = null, since = 0 } = {}) {
+  const result = await banTrapMember(guild, member, reason);
+  if (result.ok) return { banned: true, failed: false, error: null, messagesDeleted: 0, expiresAt: result.expiresAt, durationSeconds: result.durationSeconds };
+  const error = result.error || 'The ban could not be completed.';
+  let extraDeleted = 0;
+  const targetChannel = cleanupChannel || channel;
+  if (targetChannel && typeof targetChannel.messages?.fetch === 'function') {
+    extraDeleted = await deleteRecentMessagesByAuthor(targetChannel, member.id, 20, { since });
+  }
+  await sendBanFailedNotice(guild, member, {
+    channel,
+    error,
+    deleted: alreadyDeleted + extraDeleted,
+    source,
+  });
+  return { banned: false, failed: true, error, messagesDeleted: extraDeleted };
+}
+
+/** Delete the recent messages of one author in a channel (used after a failed ban). */
+async function deleteRecentMessagesByAuthor(channel, userId, limit = 20, options = {}) {
+  let deleted = 0;
+  if (!channel?.messages?.fetch || !userId) return 0;
+  const since = Number(options.since) || 0;
+  try {
+    const fetched = await channel.messages.fetch({ limit, cache: false });
+    for (const candidate of fetched?.values?.() || []) {
+      if (!candidate || candidate.author?.id !== userId) continue;
+      // Never touch messages older than the trap activation / filter cutoff.
+      if (since && candidate.createdTimestamp && candidate.createdTimestamp < since) continue;
+      // eslint-disable-next-line no-await-in-loop
+      if (await deleteMessageSafe(candidate)) deleted += 1;
+    }
+  } catch (error) {
+    log.debug('Could not delete messages after a failed ban', error);
+  }
+  return deleted;
+}
+
+/**
+ * v1.4: "Docke failed" notice. Posted in the channel (so the offender sees it)
+ * and sent by direct message when possible. The offender's messages are
+ * already deleted before this runs.
+ */
+async function sendBanFailedNotice(guild, member, { channel, error, deleted, source } = {}) {
+  const name = escapeText(member?.user?.username || member?.username || 'Unknown', 64);
+  const memberId = member?.id || 'unknown';
+  const gid = guild?.id || null;
+  const publicCard = card({
+    type: 'error',
+    title: 'Docke Failed',
+    icon: 'deny',
+    iconGuild: gid,
+    body: `> **Docke failed** to ban **${name}** (\`${memberId}\`). Their messages were deleted instead.`,
+    blocks: [
+      kvLines([
+        ['Source', source || 'Trap'],
+        ['Reason', error || 'The ban could not be completed.'],
+        ['Messages Deleted', `${deleted ?? 0}`],
+      ]),
+      '-# Give me **Ban Members** and make sure my role is higher than that member, then the ban will work.',
+    ],
+    timestamp: true,
+  });
+  let delivered = false;
+  if (typeof channel?.send === 'function') {
+    try {
+      await channel.send(payloadFromCard(publicCard));
+      delivered = true;
+    } catch (sendError) {
+      log.debug('Could not post the Docke failed notice', sendError);
+    }
+  }
+  // Tell the member directly too (best-effort; closed DMs are ignored).
+  const dmTarget = typeof member?.send === 'function' ? member : typeof member?.user?.send === 'function' ? member.user : null;
+  if (dmTarget) {
+    try {
+      const dm = card({
+        type: 'error',
+        title: 'Docke Failed',
+        icon: 'deny',
+        iconGuild: gid,
+        body: `> I could not ban you from **${escapeText(guild?.name || 'the server', 100)}**, so your messages were removed instead.`,
+        blocks: [kvLines([['Reason', error || 'The ban could not be completed.']])],
+        timestamp: true,
+      });
+      await dmTarget.send(payloadFromCard(dm));
+    } catch {
+      // DMs closed: not an error.
+    }
+  }
+  return delivered;
 }
 
 /** Handle a message inside the spam trap room. Returns true when action was taken. */
@@ -372,10 +623,13 @@ async function handleSpamTrapMessage(message) {
     }
   }
 
-  // Kick once per user (dedupe across rapid messages).
+  // v1.4: ban once per user (dedupe across rapid messages). If the bot
+  // cannot ban, the offender's messages are deleted and a "Docke failed"
+  // notice is posted instead (banOrFail).
   const marker = key(guild.id, member.id);
-  let kicked = false;
-  let reason = SPAM_KICK_REASON;
+  let banned = false;
+  let failed = false;
+  let failReason = null;
   const previous = trapKickMarks.get(marker);
   if (!previous || Date.now() - previous > SPAM_KICK_DEDUPE_MS) {
     trapKickMarks.set(marker, Date.now());
@@ -384,10 +638,27 @@ async function handleSpamTrapMessage(message) {
         if (Date.now() - ts > SPAM_KICK_DEDUPE_MS) trapKickMarks.delete(k);
       }
     }
-    kicked = await kickMember(guild, member, SPAM_KICK_REASON);
-  } else {
-    kicked = false;
+    const outcome = await banOrFail(guild, member, {
+      reason: SPAM_KICK_REASON,
+      channel: message.channel,
+      source: 'Spam trap room',
+      alreadyDeleted: deleted ? 1 : 0,
+      since: activatedAt || 0,
+    });
+    banned = outcome.banned;
+    failed = outcome.failed;
+    failReason = outcome.error;
   }
+
+  // Stats + ban log for the Trap Room message.
+  recordTrapAction(guild, {
+    member,
+    banned,
+    messages: deleted ? 1 : 0,
+    failed,
+    action: banned ? 'ban' : failed ? 'failed' : null,
+    detail: banned ? 'Spam trap room' : failed ? failReason : null,
+  });
 
   await logEvent(guild, {
     type: 'warning',
@@ -398,7 +669,7 @@ async function handleSpamTrapMessage(message) {
         ['Channel', `<#${channelId}>`],
         ['Message', `\`\`\`\n${escapeText(String(message.content || '').slice(0, 200), 200)}\n\`\`\``],
         ['Message Deleted', deleted ? 'Yes' : 'No'],
-        ['Action', kicked ? 'Member kicked' : 'Member was already handled recently'],
+        ['Action', banned ? 'Member banned (temporary)' : failed ? `Ban failed — ${failReason}` : 'Member was already handled recently'],
         ['Maybe Compromised Account', 'Yes — check this account'],
       ]),
     ],
@@ -407,15 +678,19 @@ async function handleSpamTrapMessage(message) {
 
   flaggedSpammers.set(marker, {
     expiresAt: Date.now() + SPAM_TRAP_RETURN_WINDOW_MS,
-    reason,
-    kicked,
-    lastKickAt: kicked ? Date.now() : 0,
+    reason: SPAM_KICK_REASON,
+    banned,
+    kicked: banned,
+    lastKickAt: banned ? Date.now() : 0,
   });
+
+  // Keep the Trap Room stats card current.
+  if (banned || failed || deleted) await refreshTrapRoomCard(guild);
   return true;
 }
 
 /**
- * Members flagged by the spam trap are kicked and any NEW message they post is
+ * Members flagged by the spam trap are banned and any NEW message they post is
  * removed while the flag is active. Old messages are never touched.
  */
 async function handleFlaggedSpammer(message) {
@@ -443,11 +718,34 @@ async function handleFlaggedSpammer(message) {
   if (message.createdTimestamp && Date.now() - message.createdTimestamp > IMAGE_SPREAD_WINDOW_MS) return false;
 
   const deleted = await deleteMessageSafe(message);
-  let kicked = false;
-  if (!flag.kicked || Date.now() - (flag.lastKickAt || 0) > 30 * 1000) {
-    kicked = await kickMember(guild, member, 'DockeDock spam trap: flagged account posted a new message');
-    if (kicked) flag.lastKickAt = Date.now();
+  let banned = false;
+  let failed = false;
+  let failReason = null;
+  if (!flag.lastKickAt || Date.now() - flag.lastKickAt > 30 * 1000) {
+    const outcome = await banOrFail(guild, member, {
+      reason: SPAM_FOLLOWUP_KICK_REASON,
+      channel: message.channel,
+      source: 'Spam trap follow-up',
+      alreadyDeleted: deleted ? 1 : 0,
+    });
+    banned = outcome.banned;
+    failed = outcome.failed;
+    failReason = outcome.error;
+    if (banned) {
+      flag.banned = true;
+      flag.kicked = true;
+    }
+    // Also throttle a failed attempt so the notice is not spammed.
+    if (banned || failed) flag.lastKickAt = Date.now();
   }
+  recordTrapAction(guild, {
+    member,
+    banned,
+    messages: deleted ? 1 : 0,
+    failed,
+    action: banned ? 'ban' : failed ? 'failed' : null,
+    detail: banned ? 'Follow-up message' : failed ? failReason : null,
+  });
   await logEvent(guild, {
     type: 'warning',
     title: 'Spam Trap Follow-up',
@@ -456,12 +754,13 @@ async function handleFlaggedSpammer(message) {
         ['Member', userLine(member.user)],
         ['Channel', `<#${message.channelId}>`],
         ['Message Deleted', deleted ? 'Yes' : 'No'],
-        ['Action', kicked ? 'Member kicked again' : 'Message removed; member still flagged'],
+        ['Action', banned ? 'Member banned again (temporary)' : failed ? `Ban failed — ${failReason}` : 'Message removed; member still flagged'],
         ['Flag Expires', `<t:${Math.floor(flag.expiresAt / 1000)}:R>`],
       ]),
     ],
     dedupeKey: `trap-spam-follow:${guild.id}:${member.id}:${Math.floor(Date.now() / 5000)}`,
   });
+  if (banned || failed || deleted) await refreshTrapRoomCard(guild);
   return true;
 }
 
@@ -474,27 +773,12 @@ async function deleteMessageSafe(message) {
   }
 }
 
-async function kickMember(guild, member, reason) {
-  const me = guild.members.me;
-  if (!me) return false;
-  if (!hasPermission(me, PermissionFlagsBits.KickMembers)) return false;
-  try {
-    if (!botAbove(guild, member)) return false;
-    markOwnAction(guild.id, 'kick', member.id);
-    await member.kick(reason);
-    return true;
-  } catch (error) {
-    log.debug('Trap kick failed', error);
-    return false;
-  }
-}
-
 // ------------------------------------------------------------- mrbest trap
 
 /**
  * Track images sent by a user. When they hit the burst threshold (4 images in a
  * short burst, or 4 images scattered across rooms), the "mrbest trap" fires:
- * the messages are removed and the author is kicked.
+ * the messages are removed and the author is banned.
  */
 async function handleMrbestMessage(message) {
   const guild = message.guild;
@@ -547,8 +831,25 @@ async function handleMrbestMessage(message) {
 
   // Delete the image-spam messages in this channel.
   const deleted = await deleteRecentImageMessages(message, member.id);
-  const kicked = await kickMember(guild, member, 'DockeDock mrbest trap: image spam (fake receipts / fake money proofs)');
+  const outcome = await banOrFail(guild, member, {
+    reason: MRBEST_KICK_REASON,
+    channel: message.channel,
+    cleanupChannel: message.channel,
+    source: 'Mrbest trap',
+    alreadyDeleted: 0,
+  });
+  const banned = outcome.banned;
+  const kicked = banned;
   lastMrbestAction.set(marker, now);
+
+  recordTrapAction(guild, {
+    member,
+    banned,
+    messages: deleted,
+    failed: outcome.failed,
+    action: banned ? 'ban' : outcome.failed ? 'failed' : null,
+    detail: banned ? 'Image spam' : outcome.failed ? outcome.error : null,
+  });
 
   await logEvent(guild, {
     type: 'warning',
@@ -560,13 +861,14 @@ async function handleMrbestMessage(message) {
         ['Trigger', `${inBurst >= IMAGE_BURST_THRESHOLD ? `${inBurst} images in a burst` : `${spread} images across rooms`}`],
         ['Images', `${images} in the triggering message`],
         ['Messages Deleted', `${deleted}`],
-        ['Action', kicked ? 'Member kicked' : 'Kick failed (check my permissions)'],
+        ['Action', banned ? 'Member banned (temporary)' : `Ban failed — ${outcome.error || 'check my permissions'}`],
         ['Detected Content', 'Fake receipts / fake money proof spam'],
       ]),
     ],
     dedupeKey: `trap-mrbest:${guild.id}:${member.id}:${Math.floor(now / 5000)}`,
   });
-  return { action: 'triggered', deleted, kicked, images: spread };
+  if (banned || outcome.failed || deleted) await refreshTrapRoomCard(guild);
+  return { action: 'triggered', deleted, banned, kicked, failed: outcome.failed, images: spread };
 }
 
 function countImages(message) {
@@ -685,39 +987,34 @@ async function handleHackersMessage(message, client) {
   // Delete the message and ban the compromised account temporarily.
   const deleted = await deleteMessageSafe(message);
 
-  const durationSeconds = clampHackersDuration(getHackersBanDurationSeconds(guild.id));
-  const expiresAt = Date.now() + durationSeconds * 1000;
-  let banned = false;
-  let banReason = HACKERS_BAN_REASON;
-
-  const me = guild.members.me;
-  const canBan =
-    me &&
-    hasPermission(me, PermissionFlagsBits.BanMembers) &&
-    member.id !== guild.ownerId &&
-    botAbove(guild, member);
-
-  if (canBan) {
-    try {
-      markOwnAction(guild.id, 'ban', member.id);
-      await guild.members.ban(member.id, {
-        reason: `${HACKERS_BAN_REASON} (temporary ${formatDuration(durationSeconds)})`,
-        deleteMessageSeconds: 0,
-      });
-      banned = true;
-      addTempBan(guild.id, member.id, expiresAt, HACKERS_BAN_REASON, client?.user?.id || null);
-    } catch (error) {
-      log.warn('Hackers trap ban failed', error);
-    }
-  } else if (me && !hasPermission(me, PermissionFlagsBits.BanMembers)) {
-    banReason = 'I am missing the Ban Members permission.';
-  }
+  // v1.4: shared ban path — a failed ban deletes the offender's recent
+  // messages and posts the "Docke failed" notice instead.
+  const outcome = await banOrFail(guild, member, {
+    reason: HACKERS_BAN_REASON,
+    channel: message.channel,
+    source: 'Hackers trap',
+    alreadyDeleted: deleted ? 1 : 0,
+  });
+  const banned = outcome.banned;
+  const failed = outcome.failed;
+  const banReason = outcome.error || 'The ban could not be completed.';
+  const expiresAt = outcome.expiresAt || 0;
+  const durationSeconds = outcome.durationSeconds || clampHackersDuration(getHackersBanDurationSeconds(guild.id));
 
   const reasons = [];
   if (confirmed.length) {
     reasons.push(`other server invite(s): ${confirmed.map(entry => `\`${escapeText(entry.result.code || entry.candidate.code, 40)}\``).join(', ')}`);
   }
   if (detected.hasNsfwUrl || detected.hasNsfwAttachment) reasons.push('NSFW link/content');
+
+  recordTrapAction(guild, {
+    member,
+    banned,
+    messages: deleted ? 1 : 0,
+    failed,
+    action: banned ? 'ban' : failed ? 'failed' : null,
+    detail: banned ? 'Hackers trap' : failed ? banReason : null,
+  });
 
   await logEvent(guild, {
     type: 'warning',
@@ -728,7 +1025,7 @@ async function handleHackersMessage(message, client) {
         ['Channel', `<#${message.channelId}>`],
         ['Reason', reasons.join(' • ') || 'Suspicious content'],
         ['Message Deleted', deleted ? 'Yes' : 'No'],
-        ['Action', banned ? `Temporary ban for ${formatDuration(durationSeconds)} (lifted automatically)` : `No ban applied${banReason ? ` — ${banReason}` : ''}`],
+        ['Action', banned ? `Temporary ban for ${formatDuration(durationSeconds)} (lifted automatically)` : `Ban failed — ${banReason}`],
         ['Unban', banned ? `<t:${Math.floor(expiresAt / 1000)}:R>` : undefined],
         ['Maybe Compromised Account', 'Yes — check this account'],
       ]),
@@ -736,7 +1033,8 @@ async function handleHackersMessage(message, client) {
     dedupeKey: `trap-hackers:${guild.id}:${member.id}:${Math.floor(Date.now() / 5000)}`,
   });
 
-  return { action: banned ? 'banned' : 'deleted', deleted, banned, expiresAt, durationSeconds };
+  if (banned || failed || deleted) await refreshTrapRoomCard(guild);
+  return { action: banned ? 'banned' : 'deleted', deleted, banned, failed, error: failed ? banReason : null, expiresAt, durationSeconds };
 }
 
 function clampHackersDuration(seconds) {
@@ -873,8 +1171,8 @@ async function handleTrapMessage(message) {
   if (!guild || !message.member) return null;
 
   try {
-    // A member flagged by the spam trap (kicked, possibly rejoined) keeps
-    // getting their new messages removed and is kicked again while flagged.
+    // A member flagged by the spam trap (banned, possibly rejoined) keeps
+    // getting their new messages removed and is banned again while flagged.
     if (await handleFlaggedSpammer(message)) return 'spam';
   } catch (error) {
     log.error('Flagged spammer handler failed', error);
@@ -927,11 +1225,11 @@ function renderTrapPanel(guild, notice) {
 
   blocks.push(
     kvLines([
-      ['Spam Trap', status.spam.enabled ? `Enabled • <#${status.spam.channelId || 'unknown'}>` : 'Disabled'],
+      [`${guildIcon(guild.id, 'shield') ? `${guildIcon(guild.id, 'shield')} ` : ''}Spam Trap`, status.spam.enabled ? `Enabled • <#${status.spam.channelId || 'unknown'}>` : 'Disabled'],
       ['Spam Trap Room', status.spam.name ? `\`${escapeText(status.spam.name, 60)}\`` : 'Not created yet'],
-      ['Mrbest Trap', status.mrbest.enabled ? 'Enabled • kicks after 4 images in a burst or spread across rooms' : 'Disabled'],
-      ['Hackers Trap', status.hackers.enabled ? `Enabled • temporary ban (${formatDuration(status.hackers.banSeconds)})` : 'Disabled'],
-      ['Active Temp Bans', `${activeTempBans}`],
+      [`${guildIcon(guild.id, 'deny') ? `${guildIcon(guild.id, 'deny')} ` : ''}Mrbest Trap`, status.mrbest.enabled ? 'Enabled • bans after 4 images in a burst or spread across rooms' : 'Disabled'],
+      [`${guildIcon(guild.id, 'deny') ? `${guildIcon(guild.id, 'deny')} ` : ''}Hackers Trap`, status.hackers.enabled ? `Enabled • temporary ban (${formatDuration(status.hackers.banSeconds)})` : 'Disabled'],
+      [`${guildIcon(guild.id, 'stats') ? `${guildIcon(guild.id, 'stats')} ` : ''}Active Temp Bans`, `${activeTempBans}`],
     ]),
   );
 
@@ -951,7 +1249,7 @@ function renderTrapPanel(guild, notice) {
           {
             label: `A mrbest trap: ${status.mrbest.enabled ? 'Enabled' : 'Disabled'}`,
             value: 'mrbest',
-            description: 'Kick accounts that post 4+ images in a burst',
+            description: 'Ban accounts that post 4+ images in a burst',
           },
           {
             label: `A hackers trap: ${status.hackers.enabled ? 'Enabled' : 'Disabled'}`,
@@ -962,6 +1260,11 @@ function renderTrapPanel(guild, notice) {
             label: 'Trap Room Name',
             value: 'roomname',
             description: status.spam.name ? `Current: ${escapeText(status.spam.name, 60)}` : 'Set the decoy room name',
+          },
+          {
+            label: 'Trap Room Stats',
+            value: 'stats',
+            description: 'Show the Trap Room message with bans, deleted messages and the ban log',
           },
           {
             label: 'Temp Ban Duration',
@@ -982,10 +1285,12 @@ function renderTrapPanel(guild, notice) {
   return card({
     type: 'info',
     title: 'Docke Traps',
+    icon: 'shield',
+    iconGuild: guild.id,
     body: '> Choose a trap or setting from the dropdown. Traps only act on members without moderator permissions.',
     blocks: [
       ...blocks,
-      '**How the traps work**\n**A spams trap** opens one decoy room. Anyone who writes there is kicked and their new message is deleted — old messages are kept.\n**A mrbest trap** kicks accounts that spam 4+ images at once (fake receipts or fake money proof).\n**A hackers trap** deletes other-server invites and NSFW links and gives the account a temporary ban that is lifted automatically.',
+      '**How the traps work**\n**A spams trap** opens one decoy room. Anyone who writes there is banned (temporary ban) and their new message is deleted — old messages are kept. If I cannot ban them, their messages are deleted and a **Docke Failed** notice is posted.\n**A mrbest trap** bans accounts that spam 4+ images at once (fake receipts or fake money proof).\n**A hackers trap** deletes other-server invites and NSFW links and gives the account a temporary ban that is lifted automatically.',
     ],
     rows,
     timestamp: true,
@@ -1120,6 +1425,24 @@ async function runPanelAction(interaction, action) {
   if (action === 'refresh') {
     rememberPanel(guild.id, interaction);
     return renderTrapPanel(guild, null);
+  }
+
+  // v1.4: show (and refresh) the Trap Room stats message.
+  if (action === 'stats') {
+    const channelId = getTrapSpamChannelId(guild.id);
+    const channel = await resolveTrapChannel(guild, channelId);
+    if (!channel || !getTrapSpamWarningMessageId(guild.id)) {
+      rememberPanel(guild.id, interaction);
+      return renderTrapPanel(guild, '> Enable the spam trap first — there is no Trap Room message yet.');
+    }
+    const refreshed = await refreshTrapRoomCard(guild);
+    rememberPanel(guild.id, interaction);
+    return renderTrapPanel(
+      guild,
+      refreshed
+        ? `> The Trap Room message was updated with the latest stats: <#${channelId}>`
+        : `> I could not update the Trap Room message in <#${channelId}>. Check my permissions there.`,
+    );
   }
 
   throw new UserError('Unknown trap action.');
@@ -1347,6 +1670,11 @@ module.exports = {
   trapStatus,
   renderTrapPanel,
   buildTrapWarningCard,
+  refreshTrapRoomCard,
+  banTrapMember,
+  banOrFail,
+  recordTrapAction,
+  TRAP_ACTION_LABELS,
   _internal: {
     buildRoomNameModal,
     buildDurationModal,

@@ -126,7 +126,9 @@ module.exports = {
       if (message.system) return;
 
       // 1. The spam trap room: EVERY message written there (even one that looks
-      //    like a command) is removed and its writer is kicked.
+      //    like a command) is removed and its writer is banned (temporary ban;
+      //    if the ban is not possible the messages are deleted and a
+      //    "Docke Failed" notice is posted instead).
       if (await handleTrapRoomMessage(message)) return;
 
       // 2. Prefix commands.

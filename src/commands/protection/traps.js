@@ -18,8 +18,27 @@ const {
 } = require('../../systems/settings');
 const { parseDuration, formatDuration } = require('../../utils/parse');
 const { logEvent, kvBlock, userLine } = require('../../systems/modlog');
+const { getTrapStats, listTrapLog } = require('../../utils/db');
 
 const HACKERS_MAX_BAN_SECONDS = 7 * 24 * 60 * 60;
+
+/** v1.4: one-line trap counters for the `.traps status` card. */
+function statsLine(guildId) {
+  const stats = getTrapStats(guildId);
+  const recent = listTrapLog(guildId, 3);
+  const lines = [
+    `**Members Banned:** ${stats.bans}`,
+    `**Messages Deleted:** ${stats.messages}`,
+  ];
+  if (stats.failed) lines.push(`**Failed Bans:** ${stats.failed}`);
+  if (recent.length) {
+    const log = recent
+      .map(row => `**${row.action === 'ban' ? 'Banned' : row.action === 'failed' ? 'Failed' : 'Deleted'}** — ${row.username || row.user_id || 'unknown'}`)
+      .join(' • ');
+    lines.push(`**Recent Ban Log:** ${log}`);
+  }
+  return lines.join('\n');
+}
 
 module.exports = {
   name: 'traps',
@@ -47,8 +66,10 @@ module.exports = {
         card({
           type: 'info',
           title: 'Docke Traps Status',
+          icon: 'stats',
+          iconGuild: guild.id,
           body: '> Current trap configuration for this server.',
-          blocks: [lines.join('\n\n')],
+          blocks: [lines.join('\n\n'), statsLine(guild.id)],
           timestamp: true,
         }),
       );

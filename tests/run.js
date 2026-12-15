@@ -49,6 +49,7 @@ async function main() {
   const parse = require('../src/utils/parse');
   const invites = require('../src/utils/invites');
   const { initDatabase, closeDatabase, getDatabase } = require('../src/utils/db');
+  const { PermissionFlagsBits } = require('discord.js');
 
   console.log('\nDockeDock test suite\n');
 
@@ -548,7 +549,7 @@ async function main() {
     const json = ui.card({ type: 'info', title: 'Docke Help', body: 'Body', timestamp: true }).toJSON();
     const text = JSON.stringify(json);
     assert.ok(text.includes('DockeDock System'), 'footer brand missing');
-    assert.ok(text.includes('Docke v1.3'), 'version label missing from footer');
+    assert.ok(text.includes('Docke v1.4'), 'version label missing from footer');
     const titleNode = json.components[0];
     const title = titleNode.content || titleNode.components?.[0]?.content || '';
     assert.ok(title.startsWith('## '), 'title must be a heading');
@@ -597,7 +598,7 @@ async function main() {
     assert.strictEqual(json.components[1].spacing, 2, 'the header divider must use Large spacing');
     const check = ui.validateCard(json);
     assert.ok(check.componentsOk && check.textOk);
-    assert.ok(JSON.stringify(json).includes('Docke v1.3'));
+    assert.ok(JSON.stringify(json).includes('Docke v1.4'));
   });
 
   await test('v1.2 subtitle option renders a small header line under the title', async () => {
@@ -707,16 +708,18 @@ async function main() {
     traps._internal.reset();
   });
 
-  await test('spam trap deletes a new message and kicks the writer once', async () => {
+  await test('spam trap deletes a new message and bans the writer once', async () => {
     const traps = require('../src/systems/traps');
     const settings = require('../src/systems/settings');
+    const db = require('../src/utils/db');
     const guildId = 'g-trap-new';
     settings.setTrapEnabled(guildId, 'spam', true);
     settings.setTrapSpamChannelId(guildId, 'chan-trap');
     settings.setTrapSpamActivatedAt(guildId, Date.now() - 1000);
 
     let deletes = 0;
-    let kicks = 0;
+    let bans = 0;
+    const bansList = [];
     const makeMessage = () => ({
       guild: {
         id: guildId,
@@ -728,8 +731,13 @@ async function main() {
             permissions: { has: flag => flag === 1099511627776n || flag === 2n || flag === 8192n || flag === 4n },
             roles: { highest: { position: 50, comparePositionTo: () => 1 } },
           },
+          ban: async (userId, options) => {
+            bans += 1;
+            bansList.push({ userId, options });
+          },
         },
         roles: { cache: new Map() },
+        channels: { cache: new Map() },
       },
       channelId: 'chan-trap',
       createdTimestamp: Date.now(),
@@ -738,9 +746,6 @@ async function main() {
         guild: { id: guildId },
         // No moderator permissions (fake permission object).
         permissions: { has: () => false },
-        kick: async () => {
-          kicks += 1;
-        },
         roles: { highest: { position: 1, comparePositionTo: () => -1 } },
       },
       author: { id: 'u2', username: 'spammer', bot: false },
@@ -748,17 +753,30 @@ async function main() {
       delete: async () => {
         deletes += 1;
       },
-      channel: { messages: { delete: async () => {} } },
+      channel: { messages: { delete: async () => {}, fetch: async () => new Map() }, send: async () => ({ id: 'notice' }) },
     });
+    db.resetTrapStats(guildId);
+    db.clearTrapLog(guildId);
     const first = await traps.handleSpamTrapMessage(makeMessage());
     assert.strictEqual(first, true);
     assert.strictEqual(deletes, 1, 'the new trap message must be deleted');
-    assert.strictEqual(kicks, 1, 'the writer must be kicked');
-    // A follow-up message right away must be removed without another kick.
+    assert.strictEqual(bans, 1, 'the writer must be banned (temporary)');
+    assert.ok(bansList[0].options.reason.includes('temporary'), 'the ban reason must say it is temporary');
+    assert.ok(traps.isTempBanned(guildId, 'u2'), 'the temporary ban must be stored');
+    // A follow-up message right away must be removed without another ban.
     const second = await traps.handleSpamTrapMessage(makeMessage());
     assert.strictEqual(second, true);
     assert.strictEqual(deletes, 2);
-    assert.strictEqual(kicks, 1, 'kick is deduped for rapid messages');
+    assert.strictEqual(bans, 1, 'the ban is deduped for rapid messages');
+    // v1.4: counters + ban log recorded for the Trap Room message.
+    const stats = db.getTrapStats(guildId);
+    assert.strictEqual(stats.bans, 1, 'one banned member must be counted');
+    assert.strictEqual(stats.messages, 2, 'both deleted messages must be counted');
+    const logRows = db.listTrapLog(guildId, 5);
+    assert.ok(logRows.some(row => row.action === 'ban'), 'the ban log must contain the ban entry');
+    db.removeTempBan(guildId, 'u2');
+    db.resetTrapStats(guildId);
+    db.clearTrapLog(guildId);
     traps._internal.reset();
   });
 
@@ -787,14 +805,17 @@ async function main() {
     traps._internal.reset();
   });
 
-  await test('mrbest trap fires on 4 images in a burst and kicks once', async () => {
+  await test('mrbest trap fires on 4 images in a burst and bans once', async () => {
     const traps = require('../src/systems/traps');
     const settings = require('../src/systems/settings');
+    const db = require('../src/utils/db');
     const guildId = 'g-mrbest';
     settings.setTrapEnabled(guildId, 'mrbest', true);
     traps._internal.reset();
+    db.resetTrapStats(guildId);
+    db.clearTrapLog(guildId);
 
-    let kicks = 0;
+    let bans = 0;
     const makeMessage = (imageCount) => ({
       guild: {
         id: guildId,
@@ -805,6 +826,9 @@ async function main() {
             id: 'bot',
             permissions: { has: () => true },
             roles: { highest: { position: 50, comparePositionTo: () => 1 } },
+          },
+          ban: async () => {
+            bans += 1;
           },
         },
         roles: { cache: new Map() },
@@ -817,26 +841,28 @@ async function main() {
         guild: { id: guildId },
         permissions: { has: () => false },
         roles: { highest: { position: 1, comparePositionTo: () => -1 } },
-        kick: async () => {
-          kicks += 1;
-        },
       },
       author: { id: 'u3', username: 'fakemoney', bot: false },
       content: '',
       attachments: new Map(Array.from({ length: imageCount }, (_, i) => [`a${i}`, { contentType: 'image/png', name: `receipt${i}.png`, url: `https://cdn.discordapp.com/a${i}.png` }])),
       embeds: [],
-      channel: { messages: { fetch: async () => new Map(), delete: async () => {} } },
+      channel: { messages: { fetch: async () => new Map(), delete: async () => {} }, send: async () => ({ id: 'notice' }) },
       delete: async () => {},
     });
     // 3 images do not trigger.
     const r1 = await traps.handleMrbestMessage(makeMessage(3));
     assert.strictEqual(r1.action, 'tracked');
-    assert.strictEqual(kicks, 0);
+    assert.strictEqual(bans, 0);
     // The 4th image in the burst triggers the trap.
     const r2 = await traps.handleMrbestMessage(makeMessage(1));
     assert.strictEqual(r2.action, 'triggered');
-    assert.strictEqual(kicks, 1, 'the image spammer must be kicked');
+    assert.strictEqual(bans, 1, 'the image spammer must be banned');
+    assert.strictEqual(r2.banned, true);
     assert.ok(traps.countImages(makeMessage(4)) === 4, 'image counting must see all attachments');
+    assert.strictEqual(db.getTrapStats(guildId).bans, 1, 'the ban must be counted in the trap stats');
+    db.removeTempBan(guildId, 'u3');
+    db.resetTrapStats(guildId);
+    db.clearTrapLog(guildId);
     traps._internal.reset();
   });
 
@@ -1985,6 +2011,306 @@ async function main() {
     wd.trigger('after-stop');
     await new Promise(resolve => setTimeout(resolve, 20));
     assert.strictEqual(createdCount, 0);
+  });
+
+  // ------------------------------------------------------------ v1.4: icons + Trap Room
+  await test('3D Fluency icon assets are bundled and small enough for Discord', async () => {
+    const icons = require('../src/utils/icons');
+    const assets = ['shield', 'deny', 'trash', 'stats', 'safe'];
+    for (const key of assets) {
+      const def = icons.iconDefinition(key);
+      assert.ok(def, `icon ${key} must be defined`);
+      assert.ok(/^[A-Za-z0-9_]{2,32}$/.test(def.name), `emoji name ${def.name} must be 2-32 word chars`);
+      const file = path.join(icons.ICON_DIR, def.file);
+      assert.ok(fs.existsSync(file), `${def.file} must exist`);
+      const bytes = fs.statSync(file).size;
+      assert.ok(bytes > 0 && bytes < 256 * 1024, `${def.file} must fit the 256 KB Discord emoji limit (${bytes} B)`);
+    }
+    assert.strictEqual(new Set(icons.listIcons().map(i => i.name)).size, assets.length, 'icon names must be unique');
+  });
+
+  await test('icon() renders an emoji mention only when the icon was uploaded', async () => {
+    const icons = require('../src/utils/icons');
+    const ui = require('../src/utils/ui');
+    icons.resetIcons();
+    assert.strictEqual(icons.icon('shield'), '', 'no mention before upload');
+    const title = JSON.stringify(ui.card({ type: 'info', title: 'Docke Trap Room', icon: 'shield', body: 'x' }).toJSON());
+    assert.ok(!title.includes('DockeShield'), 'no broken emoji when the icon is unavailable');
+    icons.setIcon('shield', '123456789012345678');
+    assert.strictEqual(icons.icon('shield'), '<:DockeShield:123456789012345678>');
+    const withIcon = JSON.stringify(ui.card({ type: 'info', title: 'Docke Trap Room', icon: 'shield', body: 'x' }).toJSON());
+    assert.ok(withIcon.includes('<:DockeShield:123456789012345678>'), 'uploaded icon must be used in the title');
+    icons.resetIcons();
+  });
+
+  await test('branding uploads the 3D Fluency icon set as application emojis (best effort)', async () => {
+    const branding = require('../src/systems/branding');
+    const icons = require('../src/utils/icons');
+    icons.resetIcons();
+    const created = [];
+    const client = {
+      application: {
+        id: 'app1',
+        emojis: {
+          fetch: async () => new Map(),
+          create: async payload => {
+            created.push(payload);
+            return { id: `90000000000000000${created.length}`, name: payload.name };
+          },
+        },
+      },
+      guilds: { cache: new Map() },
+    };
+    const applied = await branding.refreshDockeIcons(client);
+    assert.strictEqual(applied, 5, 'all five icons should be uploaded and registered');
+    assert.deepStrictEqual(
+      created.map(c => c.name).sort(),
+      ['DockeDeny', 'DockeSafe', 'DockeShield', 'DockeStats', 'DockeTrash'],
+    );
+    assert.ok(created.every(c => Buffer.isBuffer(c.attachment) && c.attachment.length > 0), 'asset bytes must be uploaded');
+    assert.ok(icons.icon('shield').includes('900000000000000001'));
+    // A second run must reuse the existing application emojis (no new uploads).
+    const before = created.length;
+    const clientReuse = {
+      application: {
+        id: 'app1',
+        emojis: {
+          fetch: async () => new Map(created.map((c, i) => [`id${i}`, { id: `8${i}`, name: c.name }])),
+          create: async payload => {
+            created.push(payload);
+            return { id: '999', name: payload.name };
+          },
+        },
+      },
+      guilds: { cache: new Map() },
+    };
+    icons.resetIcons();
+    await branding.refreshDockeIcons(clientReuse);
+    assert.strictEqual(created.length, before, 'existing icons must be reused');
+    assert.ok(icons.icon('trash').includes('2'), 'reused icons must be registered');
+    // A failing upload must never throw.
+    const broken = { application: { id: 'app1', emojis: { fetch: async () => { throw new Error('nope'); } } }, guilds: { cache: new Map() } };
+    icons.resetIcons();
+    assert.strictEqual(await branding.refreshDockeIcons(broken), 0);
+    icons.resetIcons();
+  });
+
+  await test('Trap Room card shows banned count, deleted messages and the ban log', async () => {
+    const traps = require('../src/systems/traps');
+    const db = require('../src/utils/db');
+    const icons = require('../src/utils/icons');
+    const guildId = 'g-trap-card';
+    db.resetTrapStats(guildId);
+    db.clearTrapLog(guildId);
+    const guild = { id: guildId, name: 'Card Server', channels: { cache: new Map() } };
+    // Empty state: zeros and "no bans recorded yet".
+    const empty = JSON.stringify(traps.buildTrapWarningCard(guild, null).toJSON());
+    assert.ok(empty.includes('Docke Trap Room'));
+    assert.ok(empty.includes('Members Banned') && empty.includes('0'));
+    assert.ok(empty.includes('Messages Deleted'));
+    assert.ok(empty.includes('Ban Log'));
+    assert.ok(empty.includes('No bans recorded yet'));
+    // With data: counters, ban log entries and the icons.
+    db.bumpTrapStats(guildId, { bans: 2, messages: 7 });
+    db.addTrapLog(guildId, { userId: 'u1', username: 'spammer', action: 'ban', detail: 'Spam trap room' });
+    db.addTrapLog(guildId, { userId: 'u2', username: 'other', action: 'failed', detail: 'Missing Ban Members permission' });
+    icons.setIcon('shield', '111111111111111111');
+    icons.setIcon('trash', '222222222222222222');
+    icons.setIcon('deny', '333333333333333333');
+    icons.setIcon('stats', '444444444444444444');
+    const filled = JSON.stringify(traps.buildTrapWarningCard(guild, null).toJSON());
+    assert.ok(filled.includes('Members Banned**: 2'), 'banned count must be shown');
+    assert.ok(filled.includes('Messages Deleted**: 7'), 'deleted message count must be shown');
+    assert.ok(filled.includes('spammer'), 'ban log must list the banned member');
+    assert.ok(filled.includes('Failed'), 'ban log must show failed bans');
+    assert.ok(filled.includes('<:DockeShield:111111111111111111>'), 'shield icon must be used');
+    assert.ok(filled.includes('<:DockeTrash:222222222222222222>'), 'trash icon must be used');
+    const check = ui.validateCard(traps.buildTrapWarningCard(guild, null));
+    assert.ok(check.componentsOk && check.textOk, 'Trap Room card must stay within the V2 limits');
+    icons.resetIcons();
+    db.resetTrapStats(guildId);
+    db.clearTrapLog(guildId);
+  });
+
+  await test('failed trap ban deletes the messages and posts a Docke failed notice', async () => {
+    const traps = require('../src/systems/traps');
+    const settings = require('../src/systems/settings');
+    const db = require('../src/utils/db');
+    const guildId = 'g-trap-fail';
+    settings.setTrapEnabled(guildId, 'spam', true);
+    settings.setTrapSpamChannelId(guildId, 'chan-trap');
+    settings.setTrapSpamActivatedAt(guildId, Date.now() - 5000);
+    traps._internal.reset();
+    db.resetTrapStats(guildId);
+    db.clearTrapLog(guildId);
+
+    const sent = [];
+    let deletes = 0;
+    const message = {
+      guild: {
+        id: guildId,
+        name: 'Fail Server',
+        ownerId: 'owner',
+        members: {
+          // The bot has Ban Members? No: this permission set lacks it, so the ban fails.
+          me: {
+            id: 'bot',
+            permissions: { has: flag => flag === PermissionFlagsBits.ManageMessages || flag === PermissionFlagsBits.ManageChannels },
+            roles: { highest: { position: 50, comparePositionTo: () => 1 } },
+          },
+        },
+        roles: { cache: new Map() },
+        channels: { cache: new Map() },
+      },
+      channelId: 'chan-trap',
+      createdTimestamp: Date.now(),
+      member: {
+        id: 'u9',
+        guild: { id: guildId },
+        permissions: { has: () => false },
+        roles: { highest: { position: 1, comparePositionTo: () => -1 } },
+        user: { id: 'u9', username: 'stubborn', bot: false },
+        send: async payload => {
+          sent.push({ dm: true, payload });
+        },
+      },
+      author: { id: 'u9', username: 'stubborn', bot: false },
+      content: 'trap test',
+      delete: async () => {
+        deletes += 1;
+      },
+      channel: {
+        messages: {
+          delete: async () => {},
+          fetch: async () => new Map([['m2', { id: 'm2', author: { id: 'u9' }, delete: async () => { deletes += 1; } }]]),
+        },
+        send: async payload => {
+          sent.push({ dm: false, payload });
+          return { id: 'notice' };
+        },
+      },
+    };
+    const handled = await traps.handleSpamTrapMessage(message);
+    assert.strictEqual(handled, true);
+    assert.strictEqual(deletes, 2, 'the triggering message and the older one must be deleted');
+    const publicNotice = sent.find(item => !item.dm);
+    assert.ok(publicNotice, 'a Docke failed notice must be posted in the channel');
+    assert.ok(JSON.stringify(publicNotice.payload).includes('Docke Failed'), 'notice title must say Docke Failed');
+    assert.ok(JSON.stringify(publicNotice.payload).includes('Docke failed'), 'notice body must say Docke failed');
+    assert.ok(JSON.stringify(publicNotice.payload).includes('Messages Deleted'));
+    assert.ok(sent.some(item => item.dm), 'the member gets a direct message too when possible');
+    const stats = db.getTrapStats(guildId);
+    assert.strictEqual(stats.bans, 0, 'no ban happened');
+    assert.strictEqual(stats.failed, 1, 'the failed ban must be counted');
+    const rows = db.listTrapLog(guildId, 5);
+    assert.ok(rows.some(row => row.action === 'failed'), 'the ban log must record the failure');
+    db.resetTrapStats(guildId);
+    db.clearTrapLog(guildId);
+    traps._internal.reset();
+  });
+
+  await test('successful trap ban records a temporary ban and the ban log', async () => {
+    const traps = require('../src/systems/traps');
+    const settings = require('../src/systems/settings');
+    const db = require('../src/utils/db');
+    const guildId = 'g-trap-banlog';
+    settings.setTrapEnabled(guildId, 'spam', true);
+    settings.setTrapSpamChannelId(guildId, 'chan-trap');
+    settings.setTrapSpamActivatedAt(guildId, Date.now() - 5000);
+    db.resetTrapStats(guildId);
+    db.clearTrapLog(guildId);
+    traps._internal.reset();
+
+    let banCall = null;
+    const guild = {
+      id: guildId,
+      name: 'Ban Server',
+      ownerId: 'owner',
+      members: {
+        me: {
+          id: 'bot',
+          permissions: { has: () => true },
+          roles: { highest: { position: 50, comparePositionTo: () => 1 } },
+        },
+        ban: async (userId, options) => {
+          banCall = { userId, options };
+        },
+      },
+      roles: { cache: new Map() },
+      channels: { cache: new Map() },
+    };
+    const member = {
+      id: 'u10',
+      guild: { id: guildId },
+      permissions: { has: () => false },
+      roles: { highest: { position: 1, comparePositionTo: () => -1 } },
+      user: { id: 'u10', username: 'raider', bot: false },
+    };
+    const outcome = await traps.banTrapMember(guild, member, 'DockeDock spam trap: test ban');
+    assert.strictEqual(outcome.ok, true, 'the ban must succeed');
+    assert.ok(banCall && banCall.userId === 'u10');
+    assert.ok(banCall.options.reason.includes('temporary'), 'the ban must be temporary');
+    assert.ok(outcome.durationSeconds >= 60);
+    const stored = traps.isTempBanned(guildId, 'u10');
+    assert.ok(stored, 'the temporary ban must be stored so the watcher lifts it');
+    // The same helper refuses a member above the bot or without permission.
+    const noPermGuild = { ...guild, members: { me: { id: 'bot', permissions: { has: () => false }, roles: { highest: { position: 1, comparePositionTo: () => 1 } } }, ban: async () => { throw new Error('must not be called'); } } };
+    const refused = await traps.banTrapMember(noPermGuild, member, 'test');
+    assert.strictEqual(refused.ok, false);
+    assert.ok(refused.error.includes('Ban Members'));
+    db.removeTempBan(guildId, 'u10');
+    db.resetTrapStats(guildId);
+    db.clearTrapLog(guildId);
+    traps._internal.reset();
+  });
+
+  await test('guild-uploaded icons only appear in their own guild (fallback scoping)', async () => {
+    const icons = require('../src/utils/icons');
+    const ui = require('../src/utils/ui');
+    icons.resetIcons();
+    icons.setIcon('trash', '555555555555555555', 'guild-A');
+    assert.strictEqual(icons.icon('trash'), '', 'guild emoji must not leak outside its guild');
+    assert.strictEqual(icons.icon('trash', 'guild-A'), '<:DockeTrash:555555555555555555>');
+    assert.strictEqual(icons.icon('trash', 'guild-B'), '');
+    const inA = JSON.stringify(ui.card({ type: 'info', title: 'Docke Cleanup', icon: 'trash', iconGuild: 'guild-A', body: 'x' }).toJSON());
+    const inB = JSON.stringify(ui.card({ type: 'info', title: 'Docke Cleanup', icon: 'trash', iconGuild: 'guild-B', body: 'x' }).toJSON());
+    assert.ok(inA.includes('<:DockeTrash:555555555555555555>'), 'the guild fallback icon must show in its guild');
+    assert.ok(!inB.includes('DockeTrash'), 'the guild fallback icon must not show in another guild');
+    // An application emoji overrides the guild fallback everywhere.
+    icons.setIcon('trash', '666666666666666666');
+    assert.strictEqual(icons.icon('trash', 'guild-B'), '<:DockeTrash:666666666666666666>');
+    icons.resetIcons();
+  });
+
+  await test('branding guild icon fallback registers icons per guild when application emojis fail', async () => {
+    const branding = require('../src/systems/branding');
+    const icons = require('../src/utils/icons');
+    icons.resetIcons();
+    const uploads = [];
+    const guild = {
+      id: 'guild-icons-1',
+      name: 'Icon Server',
+      premiumTier: 0,
+      emojis: {
+        cache: new Map(),
+        create: async payload => {
+          uploads.push(payload.name);
+          return { id: String(700000000000000000n + BigInt(uploads.length)), name: payload.name };
+        },
+      },
+      members: { me: { permissions: { has: () => true } } },
+    };
+    const client = {
+      application: { id: 'app1', emojis: { fetch: async () => { throw new Error('application emojis unavailable'); } } },
+      guilds: { cache: new Map([[guild.id, guild]]) },
+    };
+    const applied = await branding.refreshDockeIcons(client);
+    assert.strictEqual(applied, 5, 'every icon should be uploaded into the guild as a fallback');
+    assert.ok(uploads.includes('DockeShield') && uploads.includes('DockeTrash'));
+    assert.strictEqual(icons.icon('shield'), '', 'guild fallback icons must not be global');
+    assert.ok(icons.icon('shield', guild.id).includes('DockeShield'), 'guild fallback icons work inside the guild');
+    assert.strictEqual(icons.icon('shield', 'other-guild'), '');
+    icons.resetIcons();
   });
 
   // ------------------------------------------------------------- done
