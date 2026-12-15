@@ -41,7 +41,6 @@ const {
 const { logEvent, kvBlock, userLine, resolveLogChannel, markOwnAction } = require('./modlog');
 const { isProtectedResource } = require('../utils/db');
 const { hasPermission, channelTypeLabel, resolveChannel } = require('../utils/discord');
-const { beginThinking } = require('./presence');
 const { registerNamespace } = require('./interactions');
 
 const log = createLogger('Cleanup');
@@ -917,7 +916,6 @@ async function executeDeletion(interaction, session, viaModal) {
   }
 
   session.busy = true;
-  const releaseThinking = beginThinking('cleanup');
 
   try {
     if (!interaction.deferred && !interaction.replied) {
@@ -965,7 +963,6 @@ async function executeDeletion(interaction, session, viaModal) {
   } catch (error) {
     log.error('Cleanup execution failed unexpectedly', error);
   } finally {
-    releaseThinking();
     session.busy = false;
   }
 

@@ -6,7 +6,6 @@ const { UserError, friendlyDiscordError } = require('../../utils/errors');
 const { card, payloadFromCard, escapeText, kvLines } = require('../../utils/ui');
 const { resolveMember } = require('../../utils/discord');
 const { logEvent, kvBlock, userLine, markOwnAction } = require('../../systems/modlog');
-const { beginThinking } = require('../../systems/presence');
 
 module.exports = {
   name: 'softban',
@@ -45,70 +44,65 @@ module.exports = {
 
     const cleanReason = reason ? escapeText(reason, 400) : 'No reason provided';
     const auditReason = `${reason || 'No reason provided'} | softban by ${member.user.username} (${member.id})`;
-    const release = beginThinking('softban');
+    // Direct message the target first when possible; a failed DM never blocks the action.
+    let dmDelivered = false;
     try {
-      // Direct message the target first when possible; a failed DM never blocks the action.
-      let dmDelivered = false;
-      try {
-        const dm = card({
-          type: 'warning',
-          title: 'Docke Notification',
-          body: [
-            `You were removed from **${escapeText(guild.name, 100)}** and may rejoin with a new invite.`,
-            `**Reason**\n${cleanReason}`,
-          ].join('\n\n'),
-          timestamp: true,
-        });
-        await target.send(payloadFromCard(dm));
-        dmDelivered = true;
-      } catch {
-        dmDelivered = false;
-      }
-
-      markOwnAction(guild.id, 'ban', target.id);
-      try {
-        await guild.members.ban(target.id, { reason: auditReason, deleteMessageSeconds: 86400 });
-      } catch (error) {
-        throw new UserError(`The softban did not complete: ${friendlyDiscordError(error)}`);
-      }
-      try {
-        await guild.members.unban(target.id, `${auditReason} | softban release`);
-      } catch (error) {
-        throw new UserError(
-          `The member was banned, but the automatic unban failed: ${friendlyDiscordError(error)}\n\nUse \`.unban ${target.id}\` to finish the softban.`,
-        );
-      }
-
-      await logEvent(guild, {
+      const dm = card({
         type: 'warning',
-        title: 'Member Softbanned',
+        title: 'Docke Notification',
+        body: [
+          `You were removed from **${escapeText(guild.name, 100)}** and may rejoin with a new invite.`,
+          `**Reason**\n${cleanReason}`,
+        ].join('\n\n'),
+        timestamp: true,
+      });
+      await target.send(payloadFromCard(dm));
+      dmDelivered = true;
+    } catch {
+      dmDelivered = false;
+    }
+
+    markOwnAction(guild.id, 'ban', target.id);
+    try {
+      await guild.members.ban(target.id, { reason: auditReason, deleteMessageSeconds: 86400 });
+    } catch (error) {
+      throw new UserError(`The softban did not complete: ${friendlyDiscordError(error)}`);
+    }
+    try {
+      await guild.members.unban(target.id, `${auditReason} | softban release`);
+    } catch (error) {
+      throw new UserError(
+        `The member was banned, but the automatic unban failed: ${friendlyDiscordError(error)}\n\nUse \`.unban ${target.id}\` to finish the softban.`,
+      );
+    }
+
+    await logEvent(guild, {
+      type: 'warning',
+      title: 'Member Softbanned',
+      blocks: [
+        kvBlock([
+          ['Target', userLine(target.user)],
+          ['Moderator', userLine(member.user)],
+          ['Reason', cleanReason],
+          ['Notification', dmDelivered ? 'Delivered by direct message' : 'Direct message could not be delivered'],
+        ]),
+      ],
+    });
+
+    await ctx.reply(
+      card({
+        type: 'success',
+        title: 'Docke Finished',
         blocks: [
-          kvBlock([
-            ['Target', userLine(target.user)],
-            ['Moderator', userLine(member.user)],
+          kvLines([
+            ['Member', `${escapeText(target.user.username, 64)} (${target.id})`],
             ['Reason', cleanReason],
-            ['Notification', dmDelivered ? 'Delivered by direct message' : 'Direct message could not be delivered'],
+            ['Messages', 'Recent messages from the last 24 hours were removed'],
+            ['Notification', dmDelivered ? 'Target notified by direct message' : 'Target could not be notified'],
           ]),
         ],
-      });
-
-      await ctx.reply(
-        card({
-          type: 'success',
-          title: 'Docke Finished',
-          blocks: [
-            kvLines([
-              ['Member', `${escapeText(target.user.username, 64)} (${target.id})`],
-              ['Reason', cleanReason],
-              ['Messages', 'Recent messages from the last 24 hours were removed'],
-              ['Notification', dmDelivered ? 'Target notified by direct message' : 'Target could not be notified'],
-            ]),
-          ],
-          timestamp: true,
-        }),
-      );
-    } finally {
-      release();
-    }
+        timestamp: true,
+      }),
+    );
   },
 };

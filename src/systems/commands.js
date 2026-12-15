@@ -10,13 +10,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const config = require('../config');
 const { createLogger } = require('../utils/logger');
-const { UserError } = require('../utils/errors');
-const { replyCard, reportCommandError } = require('../utils/respond');
-const { errorCard } = require('../utils/ui');
+const { UserError, friendlyDiscordError } = require('../utils/errors');
+const { replyCard, editCard, reportCommandError } = require('../utils/respond');
+const { card, errorCard, thinkingCard, payloadFromCard } = require('../utils/ui');
 const { getPrefix } = require('./settings');
 const { hasPermission } = require('../utils/discord');
 const { PermissionFlagsBits } = require('discord.js');
-const { beginThinking } = require('./presence');
 
 const log = createLogger('Commands');
 
@@ -133,6 +132,11 @@ async function handleMessage(message, client) {
   if (message.author?.bot || message.webhookId) return false;
   if (message.system) return false;
 
+  // discord.js emits messageCreate with only the message, so a passed client
+  // may be undefined. Always resolve the real client from the message itself.
+  const resolvedClient = client || message.client || message.guild?.client || null;
+  if (!resolvedClient) return false;
+
   const content = message.content || '';
   const prefix = getPrefix(message.guild.id, config.prefix);
   if (!prefix || !content.startsWith(prefix)) return false;
@@ -206,8 +210,34 @@ async function handleMessage(message, client) {
     }
   }
 
+  // Thinking feedback lives in the card, never in the bot status: reply with a
+  // temporary "Docke Think.." card, then edit that same message with the
+  // command result (or with the error card). One message per command.
+  let thinkingMessage = null;
+  let finalized = false;
+  try {
+    thinkingMessage = await message.reply(payloadFromCard(thinkingCard(command.name, prefix)));
+  } catch (error) {
+    log.debug('Could not send the thinking card', error);
+    thinkingMessage = null;
+  }
+
+  /** Edit the thinking card with the final card (falls back to a new reply). */
+  const finalize = async cardOrCards => {
+    if (finalized) return null;
+    finalized = true;
+    if (thinkingMessage) {
+      try {
+        return await editCard(thinkingMessage, cardOrCards);
+      } catch (error) {
+        log.debug('Could not edit the thinking card; sending a new reply', error);
+      }
+    }
+    return replyCard(message, cardOrCards);
+  };
+
   const ctx = {
-    client,
+    client: resolvedClient,
     message,
     guild: message.guild,
     member,
@@ -217,26 +247,56 @@ async function handleMessage(message, client) {
     command,
     rawArgs,
     args: rawArgs.length ? rawArgs.split(/\s+/) : [],
-    reply: (cardOrCards, options = {}) => replyCard(message, cardOrCards, options),
-    beginThinking: () => beginThinking(command.name),
+    thinkingMessage,
+    // First reply edits the thinking card in place; any further reply in the
+    // same command is sent as a normal new message.
+    reply: async (cardOrCards, options = {}) => {
+      if (!finalized) return finalize(cardOrCards);
+      return replyCard(message, cardOrCards, options);
+    },
     isOwner: isOwner(message.author.id),
   };
 
-  // Every command shows the thinking presence while it runs so the bot feels
-  // responsive and alive (Docke Think.. -> Docke Processing.. -> ...).
-  const releaseThinking = beginThinking(command.name);
   try {
     await command.execute(ctx);
   } catch (error) {
-    if (error instanceof UserError) {
-      if (error.expose) {
-        await reportCommandError(message, error, command.name).catch(() => {});
+    const isUser = error instanceof UserError;
+    if (!isUser) log.error(`Command failed (${command.name})`, error);
+    else log.info(`User error in command (${command.name})`, { message: error.message });
+    const title = isUser ? error.title : undefined;
+    const body = isUser ? error.message : friendlyDiscordError(error);
+    const errorBuilt = errorCard(body, title, { timestamp: true });
+    try {
+      if (!finalized) {
+        finalized = true;
+        if (thinkingMessage) {
+          await editCard(thinkingMessage, errorBuilt);
+        } else {
+          await reportCommandError(message, error, command.name);
+        }
       }
-    } else {
-      await reportCommandError(message, error, command.name);
+    } catch (editError) {
+      log.debug('Could not deliver command error card', editError);
     }
-  } finally {
-    releaseThinking();
+  }
+
+  // The command finished without replying (or replied already): make sure the
+  // thinking card never stays stuck. A command that completed its work without
+  // a reply gets a neutral completion card; a failed one was finalized above.
+  if (!finalized && thinkingMessage) {
+    try {
+      await editCard(
+        thinkingMessage,
+        card({
+          type: 'success',
+          title: 'Docke Finished',
+          body: '> The command finished successfully.',
+          timestamp: true,
+        }),
+      );
+    } catch (error) {
+      log.debug('Could not finalize the thinking card', error);
+    }
   }
   return true;
 }

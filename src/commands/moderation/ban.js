@@ -6,7 +6,6 @@ const { UserError, friendlyDiscordError } = require('../../utils/errors');
 const { card, payloadFromCard, escapeText, kvLines } = require('../../utils/ui');
 const { resolveMember } = require('../../utils/discord');
 const { logEvent, kvBlock, userLine, markOwnAction } = require('../../systems/modlog');
-const { beginThinking } = require('../../systems/presence');
 
 module.exports = {
   name: 'ban',
@@ -45,63 +44,58 @@ module.exports = {
     }
 
     const cleanReason = reason ? escapeText(reason, 400) : 'No reason provided';
-    const release = beginThinking('ban');
+    // DM the target first when possible; DM failure never prevents the ban.
+    let dmDelivered = false;
     try {
-      // DM the target first when possible; DM failure never prevents the ban.
-      let dmDelivered = false;
-      try {
-        const dm = card({
-          type: 'warning',
-          title: 'Docke Notification',
-          body: [
-            `You have been banned from **${escapeText(guild.name, 100)}**.`,
-            `**Reason**\n${cleanReason}`,
-            '**Appeal**\nContact the server staff if you believe this was a mistake.',
-          ].join('\n\n'),
-          timestamp: true,
-        });
-        await target.send(payloadFromCard(dm));
-        dmDelivered = true;
-      } catch {
-        dmDelivered = false;
-      }
-
-      try {
-        await guild.members.ban(target.id, { reason: `${reason || 'No reason provided'} | by ${member.user.username} (${member.id})` });
-      } catch (error) {
-        throw new UserError(`The ban did not complete: ${friendlyDiscordError(error)}`);
-      }
-
-      markOwnAction(guild.id, 'ban', target.id);
-
-      await logEvent(guild, {
-        type: 'error',
-        title: 'Member Banned',
-        blocks: [
-          kvBlock([
-            ['Target', userLine(target.user)],
-            ['Moderator', userLine(member.user)],
-            ['Reason', cleanReason],
-            ['Notification', dmDelivered ? 'Delivered by direct message' : 'Direct message could not be delivered'],
-          ]),
-        ],
-      });
-
-      const result = card({
-        type: 'success',
-        title: 'Docke Finished',
-        blocks: [
-          kvLines([
-            ['Member', `${escapeText(target.user.username, 64)} (${target.id})`],
-            ['Reason', cleanReason],
-            ['Notification', dmDelivered ? 'Target notified by direct message' : 'Target could not be notified'],
-          ]),
-        ],
+      const dm = card({
+        type: 'warning',
+        title: 'Docke Notification',
+        body: [
+          `You have been banned from **${escapeText(guild.name, 100)}**.`,
+          `**Reason**\n${cleanReason}`,
+          '**Appeal**\nContact the server staff if you believe this was a mistake.',
+        ].join('\n\n'),
         timestamp: true,
       });
-      await ctx.reply(result);
-    } finally {
-      release();
+      await target.send(payloadFromCard(dm));
+      dmDelivered = true;
+    } catch {
+      dmDelivered = false;
     }
+
+    try {
+      await guild.members.ban(target.id, { reason: `${reason || 'No reason provided'} | by ${member.user.username} (${member.id})` });
+    } catch (error) {
+      throw new UserError(`The ban did not complete: ${friendlyDiscordError(error)}`);
+    }
+
+    markOwnAction(guild.id, 'ban', target.id);
+
+    await logEvent(guild, {
+      type: 'error',
+      title: 'Member Banned',
+      blocks: [
+        kvBlock([
+          ['Target', userLine(target.user)],
+          ['Moderator', userLine(member.user)],
+          ['Reason', cleanReason],
+          ['Notification', dmDelivered ? 'Delivered by direct message' : 'Direct message could not be delivered'],
+        ]),
+      ],
+    });
+
+    const result = card({
+      type: 'success',
+      title: 'Docke Finished',
+      blocks: [
+        kvLines([
+          ['Member', `${escapeText(target.user.username, 64)} (${target.id})`],
+          ['Reason', cleanReason],
+          ['Notification', dmDelivered ? 'Target notified by direct message' : 'Target could not be notified'],
+        ]),
+      ],
+      timestamp: true,
+    });
+    await ctx.reply(result);
   },
 };

@@ -107,7 +107,6 @@ function makeCtx(command, args, guild, extras = {}) {
     rawArgs,
     args: rawArgs.length ? rawArgs.split(/\s+/) : [],
     reply,
-    beginThinking: () => () => {},
     isOwner: true,
     payloads,
     ...extras,
@@ -409,6 +408,55 @@ async function main() {
     await commands.getCommand('unlock').execute(unlockCtx);
     assertValidCardPayload(unlockCtx.payloads[0]);
     assert.strictEqual(getSetting('g-lock', `lock_state:${channel.id}`, null), null);
+  });
+
+  await run('call delivers a DM and reports failure when DMs are closed', async () => {
+    const guild = makeGuild({ id: 'g-call' });
+    const targetId = '123456789012345678';
+    const dmLog = [];
+    const users = new Map();
+    users.set(targetId, {
+      id: targetId,
+      username: 'target',
+      send: async () => {
+        dmLog.push('sent');
+        return { id: 'dm1' };
+      },
+    });
+    const cmd = commands.getCommand('call');
+    const ctx = makeCtx(cmd, `<@${targetId}> please check your inbox`, guild);
+    ctx.client.users = { cache: users, fetch: async () => null };
+    await cmd.execute(ctx);
+    assert.strictEqual(dmLog.length, 1, 'target should receive one DM');
+    assertValidCardPayload(ctx.payloads[0]);
+    const text = JSON.stringify(ctx.payloads[0].json);
+    assert.ok(text.includes('delivered'), 'success card must confirm delivery');
+
+    // Second immediate call is rate limited per user.
+    const ctx2 = makeCtx(cmd, `<@${targetId}> again`, guild);
+    ctx2.client.users = { cache: users, fetch: async () => null };
+    await assert.rejects(() => cmd.execute(ctx2), /already contacted recently/i);
+  });
+
+  await run('call reports closed DMs without throwing', async () => {
+    const guild = makeGuild({ id: 'g-call2' });
+    const targetId = '123456789012345679';
+    const users = new Map();
+    users.set(targetId, {
+      id: targetId,
+      username: 'closed',
+      send: async () => {
+        const error = new Error('Cannot send messages to this user');
+        error.code = 50007;
+        throw error;
+      },
+    });
+    const cmd = commands.getCommand('call');
+    const ctx = makeCtx(cmd, `<@${targetId}> ping`, guild);
+    ctx.client.users = { cache: users, fetch: async () => null };
+    await cmd.execute(ctx);
+    const text = JSON.stringify(assertValidCardPayload(ctx.payloads[0]));
+    assert.ok(text.includes('could not be delivered'), 'must explain the DM was not delivered');
   });
 
   await run('delete rejects invalid count', async () => {

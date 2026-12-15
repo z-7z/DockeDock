@@ -6,7 +6,6 @@ const { UserError, friendlyDiscordError } = require('../../utils/errors');
 const { card, payloadFromCard, escapeText, kvLines } = require('../../utils/ui');
 const { resolveMember } = require('../../utils/discord');
 const { logEvent, kvBlock, userLine, markOwnAction } = require('../../systems/modlog');
-const { beginThinking } = require('../../systems/presence');
 
 module.exports = {
   name: 'kick',
@@ -42,62 +41,57 @@ module.exports = {
     }
 
     const cleanReason = reason ? escapeText(reason, 400) : 'No reason provided';
-    const release = beginThinking('kick');
+    let dmDelivered = false;
     try {
-      let dmDelivered = false;
-      try {
-        const dm = card({
-          type: 'warning',
-          title: 'Docke Notification',
-          body: [
-            `You have been kicked from **${escapeText(guild.name, 100)}**.`,
-            `**Reason**\n${cleanReason}`,
-          ].join('\n\n'),
-          timestamp: true,
-        });
-        await target.send(payloadFromCard(dm));
-        dmDelivered = true;
-      } catch {
-        dmDelivered = false;
-      }
-
-      try {
-        await target.kick(`${reason || 'No reason provided'} | by ${member.user.username} (${member.id})`);
-      } catch (error) {
-        throw new UserError(`The kick did not complete: ${friendlyDiscordError(error)}`);
-      }
-
-      markOwnAction(guild.id, 'kick', target.id);
-
-      await logEvent(guild, {
+      const dm = card({
         type: 'warning',
-        title: 'Member Kicked',
+        title: 'Docke Notification',
+        body: [
+          `You have been kicked from **${escapeText(guild.name, 100)}**.`,
+          `**Reason**\n${cleanReason}`,
+        ].join('\n\n'),
+        timestamp: true,
+      });
+      await target.send(payloadFromCard(dm));
+      dmDelivered = true;
+    } catch {
+      dmDelivered = false;
+    }
+
+    try {
+      await target.kick(`${reason || 'No reason provided'} | by ${member.user.username} (${member.id})`);
+    } catch (error) {
+      throw new UserError(`The kick did not complete: ${friendlyDiscordError(error)}`);
+    }
+
+    markOwnAction(guild.id, 'kick', target.id);
+
+    await logEvent(guild, {
+      type: 'warning',
+      title: 'Member Kicked',
+      blocks: [
+        kvBlock([
+          ['Target', userLine(target.user)],
+          ['Moderator', userLine(member.user)],
+          ['Reason', cleanReason],
+          ['Notification', dmDelivered ? 'Delivered by direct message' : 'Direct message could not be delivered'],
+        ]),
+      ],
+    });
+
+    await ctx.reply(
+      card({
+        type: 'success',
+        title: 'Docke Finished',
         blocks: [
-          kvBlock([
-            ['Target', userLine(target.user)],
-            ['Moderator', userLine(member.user)],
+          kvLines([
+            ['Member', `${escapeText(target.user.username, 64)} (${target.id})`],
             ['Reason', cleanReason],
-            ['Notification', dmDelivered ? 'Delivered by direct message' : 'Direct message could not be delivered'],
+            ['Notification', dmDelivered ? 'Target notified by direct message' : 'Target could not be notified'],
           ]),
         ],
-      });
-
-      await ctx.reply(
-        card({
-          type: 'success',
-          title: 'Docke Finished',
-          blocks: [
-            kvLines([
-              ['Member', `${escapeText(target.user.username, 64)} (${target.id})`],
-              ['Reason', cleanReason],
-              ['Notification', dmDelivered ? 'Target notified by direct message' : 'Target could not be notified'],
-            ]),
-          ],
-          timestamp: true,
-        }),
-      );
-    } finally {
-      release();
-    }
+        timestamp: true,
+      }),
+    );
   },
 };

@@ -2,7 +2,7 @@
 
 const { createLogger } = require('../utils/logger');
 const { ensureGuildDockeEmoji } = require('../systems/branding');
-const { restoreIdlePresence, getActiveCount } = require('../systems/presence');
+const { refreshIdlePresence } = require('../systems/presence');
 
 const log = createLogger('GuildCreate');
 
@@ -13,9 +13,8 @@ module.exports = {
     if (!guild) return;
     log.info(`Joined server ${guild.name}`, { guildId: guild.id, members: guild.memberCount });
 
-    // Keep the "Docke Run In: N" presence fresh as the server count changes
-    // (unless a command is currently showing the thinking presence).
-    if (getActiveCount() === 0) restoreIdlePresence();
+    // Refresh the idle text so "Docke Run In: N" reflects the new server count.
+    refreshIdlePresence();
 
     // Application emojis work everywhere; when unavailable, try to upload the
     // Docke emoji straight into the new server so titles keep their brand mark.
