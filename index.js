@@ -73,13 +73,11 @@ function main() {
   // Commands and events are registered on every new client so a reconnect
   // keeps all handlers working.
   loadCommands();
-  let eventsLoaded = false;
 
   const createClient = () => {
     const client = buildClient();
     setClient(client);
     loadEvents(client);
-    eventsLoaded = true;
     return client;
   };
 
@@ -150,7 +148,6 @@ function main() {
     watchdog.trigger('initial-login-failed');
   });
 
-  void eventsLoaded;
 }
 
 main();
