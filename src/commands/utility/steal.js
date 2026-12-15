@@ -5,6 +5,13 @@ const { parseEmojiMention } = require('../../utils/parse');
 const { UserError, friendlyDiscordError } = require('../../utils/errors');
 const { card, escapeText, kvLines, bulletList } = require('../../utils/ui');
 const { logEvent, kvBlock, userLine } = require('../../systems/modlog');
+const { getStealFormat, setStealFormat } = require('../../systems/settings');
+const {
+  DEFAULT_STEAL_FORMAT,
+  normalizeStealFormat,
+  buildEmojiName,
+  uniqueEmojiName,
+} = require('../../utils/naming');
 
 const MAX_EMOJI_BYTES = 256 * 1024;
 const MAX_PER_COMMAND = 5;
@@ -22,12 +29,6 @@ function slotLimits(guild) {
   }
 }
 
-function sanitizeEmojiName(name) {
-  const cleaned = String(name || '').replace(/[^A-Za-z0-9_]/g, '_').replace(/_+/g, '_').slice(0, 32);
-  const padded = cleaned.length < 2 ? `${cleaned}_`.slice(0, 32) : cleaned;
-  return padded || 'emoji';
-}
-
 /** Find a custom emoji by name in any guild the bot can see, or in the current guild. */
 function findEmojiByName(client, guild, name) {
   const lower = String(name || '').toLowerCase();
@@ -42,6 +43,29 @@ function findEmojiByName(client, guild, name) {
     if (found) return { emoji: found, sourceGuild: other.name, source: 'Bot server list' };
   }
   return null;
+}
+
+/** Find which server an emoji id belongs to (when the bot is in that server). */
+function findEmojiSourceById(client, emojiId) {
+  if (!client || !emojiId) return null;
+  try {
+    for (const other of client.guilds.cache.values()) {
+      const found = other.emojis?.cache?.get?.(emojiId);
+      if (found) return other.name || null;
+    }
+  } catch {
+    // ignore malformed cache
+  }
+  return null;
+}
+
+/** Resolve the server name an emoji came from (source server, else this server). */
+function resolveSourceName(ctx, target, sourceGuildName) {
+  if (sourceGuildName) return sourceGuildName;
+  if (target.sourceGuild) return target.sourceGuild;
+  const byId = findEmojiSourceById(ctx.client, target.id);
+  if (byId) return byId;
+  return ctx.guild?.name || '';
 }
 
 /** Collect emoji targets from raw arguments, replies, or names. */
@@ -155,17 +179,131 @@ async function fetchEmojiAsset(emoji) {
   return { ok: false, reason: lastReason };
 }
 
+/**
+ * `.steal format` shows the current naming format; `.steal format <pattern>`
+ * lets an administrator change it. Tokens: {server}/{N} = source server name,
+ * {name}/{E} = original emoji name, {id} = emoji id. Discord emoji names only
+ * allow letters, digits and underscores, so other characters become `_`.
+ */
+async function handleFormatCommand(ctx, formatArg) {
+  const { guild, member } = ctx;
+
+  if (!formatArg || formatArg.toLowerCase() === 'show') {
+    const current = getStealFormat(guild.id) || DEFAULT_STEAL_FORMAT;
+    const example = buildEmojiName({
+      format: current,
+      serverName: guild.name || 'server',
+      emojiName: 'hiii',
+      emojiId: '123456789012345678',
+    });
+    await ctx.reply(
+      card({
+        type: 'info',
+        title: 'Docke Steal Format',
+        body: '> Name format used for every stolen emoji.',
+        blocks: [
+          kvLines([
+            ['Current Format', `\`${escapeText(current, 80)}\``],
+            ['Default', `\`${DEFAULT_STEAL_FORMAT}\``],
+            ['Example', `\`${escapeText(example, 60)}\``],
+            ['Tokens', '`{server}` or `{N}` — server the emoji came from\n`{name}` or `{E}` — original emoji name\n`{id}` — emoji id'],
+            ['Customize', '`.steal format {server}-{name}`\n`.steal format {N}~{name}`\n`.steal format reset`'],
+          ]),
+          '-# Discord emoji names only allow letters, digits and underscores, so `-` or `~` are stored as `_` (for example `arena_hiii`).',
+        ],
+        timestamp: true,
+      }),
+    );
+    return;
+  }
+
+  if (formatArg.toLowerCase() === 'reset' || formatArg.toLowerCase() === 'default') {
+    setStealFormat(guild.id, null);
+    const example = buildEmojiName({
+      format: DEFAULT_STEAL_FORMAT,
+      serverName: guild.name || 'server',
+      emojiName: 'hiii',
+      emojiId: '123456789012345678',
+    });
+    await logFormatChange(ctx, DEFAULT_STEAL_FORMAT);
+    await ctx.reply(
+      card({
+        type: 'success',
+        title: 'Docke Finished',
+        body: '> The steal naming format was reset to the default.',
+        blocks: [kvLines([['Format', `\`${DEFAULT_STEAL_FORMAT}\``], ['Example', `\`${escapeText(example, 60)}\``]])],
+        timestamp: true,
+      }),
+    );
+    return;
+  }
+
+  const normalized = normalizeStealFormat(formatArg);
+  if (!normalized.ok) throw new UserError(normalized.error);
+
+  const canConfigure =
+    member.id === guild.ownerId || member.permissions.has(PermissionFlagsBits.ManageGuild);
+  if (!canConfigure) {
+    throw new UserError('Only the server owner or a member with **Manage Server** can change the steal format.');
+  }
+
+  setStealFormat(guild.id, normalized.format);
+  const example = buildEmojiName({
+    format: normalized.format,
+    serverName: guild.name || 'server',
+    emojiName: 'hiii',
+    emojiId: '123456789012345678',
+  });
+  await logFormatChange(ctx, normalized.format);
+  await ctx.reply(
+    card({
+      type: 'success',
+      title: 'Docke Finished',
+      body: '> The steal naming format was updated.',
+      blocks: [
+        kvLines([
+          ['Format', `\`${escapeText(normalized.format, 80)}\``],
+          ['Example', `\`${escapeText(example, 60)}\``],
+        ]),
+        '-# Discord emoji names only allow letters, digits and underscores, so separators like `-` or `~` are stored as `_`.',
+      ],
+      timestamp: true,
+    }),
+  );
+}
+
+async function logFormatChange(ctx, format) {
+  await logEvent(ctx.guild, {
+    type: 'info',
+    title: 'Configuration Changed',
+    blocks: [
+      kvBlock([
+        ['Setting', 'Steal naming format'],
+        ['Value', `\`${format}\``],
+        ['Changed By', userLine(ctx.member.user)],
+      ]),
+    ],
+  });
+}
+
 module.exports = {
   name: 'steal',
   category: 'Utility',
-  description: 'Copy custom emojis into this server by mention, name, or by replying to a message.',
-  usage: '.steal <:emoji:id> | .steal <name> | reply to a message with .steal',
+  description: 'Copy custom emojis into this server by mention, name, or by replying to a message. Stolen emojis are named <server>_<emoji> unless a custom format is set.',
+  usage: '.steal <:emoji:id> | .steal <name> | reply to a message with .steal | .steal format <format>',
   aliases: ['stealemoji', 'addemoji'],
   permissions: ['ManageGuildExpressions'],
   botPermissions: ['ManageGuildExpressions'],
   cooldown: 5,
   async execute(ctx) {
     const { guild, member, rawArgs, client } = ctx;
+
+    // ---- naming format management ----------------------------------------
+    const formatMatch = String(rawArgs || '').match(/^(?:format|naming|name-format)\b\s*([\s\S]*)$/i);
+    if (formatMatch) {
+      await handleFormatCommand(ctx, formatMatch[1].trim());
+      return;
+    }
 
     const me = guild.members.me;
     if (!me || !me.permissions.has(PermissionFlagsBits.ManageGuildExpressions)) {
@@ -183,6 +321,13 @@ module.exports = {
     const failed = [];
     const skipped = [];
 
+    // Naming format: default `<server>_<emoji>` so every stolen emoji carries
+    // the source server name; the owner can change it with `.steal format`.
+    const format = getStealFormat(guild.id) || DEFAULT_STEAL_FORMAT;
+    const takenNames = new Set([...guild.emojis.cache.values()].map(emoji => emoji.name.toLowerCase()));
+    const plannedNames = new Set();
+    let usedFormat = format;
+
     for (const target of targets) {
       // Duplicate by ID.
       if (guild.emojis.cache.get(target.id)) {
@@ -190,14 +335,20 @@ module.exports = {
         continue;
       }
 
-      const name = sanitizeEmojiName(target.name);
-      const existingByName = [...guild.emojis.cache.values()].find(
-        emoji => emoji.name.toLowerCase() === name.toLowerCase(),
-      );
-      if (existingByName) {
-        skipped.push({ name: target.name, reason: `An emoji named ${escapeText(existingByName.name, 40)} already exists` });
+      const sourceName = resolveSourceName(ctx, target, target.sourceGuild);
+      let name = buildEmojiName({ format, serverName: sourceName, emojiName: target.name, emojiId: target.id });
+      let candidate = uniqueEmojiName(name, new Set([...takenNames, ...plannedNames]));
+      if (!candidate) {
+        // The base name is already taken: keep the original emoji name.
+        const plain = buildEmojiName({ format: '{name}', emojiName: target.name, emojiId: target.id });
+        candidate = uniqueEmojiName(plain, new Set([...takenNames, ...plannedNames]));
+      }
+      if (!candidate) {
+        skipped.push({ name: target.name, reason: 'No free emoji name variants are available' });
         continue;
       }
+      name = candidate;
+      plannedNames.add(name);
 
       // Separate pools per boost tier.
       const limits = slotLimits(guild);
@@ -235,6 +386,8 @@ module.exports = {
           animated: Boolean(created.animated),
           source: target.source,
           sourceId: target.id,
+          sourceGuild: sourceName,
+          originalName: target.name,
         });
       } catch (error) {
         failed.push({ name: target.name, reason: friendlyDiscordError(error) });
@@ -264,6 +417,7 @@ module.exports = {
     if (added.length) {
       summaryLines.push(['Added', `${added.length}`]);
       summaryLines.push(['Server', escapeText(guild.name, 100)]);
+      summaryLines.push(['Naming Format', `\`${escapeText(usedFormat, 60)}\``]);
     }
     if (skipped.length) summaryLines.push(['Skipped', `${skipped.length}`]);
     if (failed.length) summaryLines.push(['Failed', `${failed.length}`]);
@@ -275,7 +429,7 @@ module.exports = {
         `**Added Emojis**\n${bulletList(
           added.map(
             entry =>
-              `**${escapeText(entry.name, 60)}** \`${entry.id}\` — ${entry.animated ? 'animated' : 'static'}${entry.source ? ` — from ${escapeText(entry.source, 40)}` : ''}`,
+              `**${escapeText(entry.name, 60)}** \`${entry.id}\` — ${entry.animated ? 'animated' : 'static'}${entry.sourceGuild ? ` — from ${escapeText(entry.sourceGuild, 40)}` : ''}`,
           ),
           { maxChars: 1200 },
         )}`,

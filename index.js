@@ -30,6 +30,7 @@ const { createWatchdog } = require('./src/systems/keepalive');
 require('./src/systems/cleanup');
 require('./src/systems/rolemgr');
 require('./src/systems/nsfw');
+require('./src/systems/traps');
 
 const log = createLogger('DockeDock');
 

@@ -4,7 +4,7 @@ DockeDock is a prefix-command Discord system bot for a Deobfuscation community: 
 
 - **Prefix commands only**: default prefix `.` (configurable with `PREFIX`).
 - **Components V2 only**: every bot response is a V2 container with text displays, buttons and select menus. No classic embeds, no content messages.
-- **Branding**: one unified accent color for every card, the Docke yellow `#FFD427`. The single custom Docke emoji appears only at the start of card titles, exactly once, and is omitted automatically if no emoji is available. Footer: `DockeDock System • Docke v1.1`.
+- **Branding**: one unified accent color for every card, the Docke yellow `#FFD427`. The single custom Docke emoji appears only at the start of card titles, exactly once, and is omitted automatically if no emoji is available. Footer: `DockeDock System • Docke v1.2`.
 - **Automatic Docke emoji**: on startup the bot looks for a `Docke` emoji. If none exists it uploads `assets/docke-emoji.png` as an **application emoji** (available in every server the bot is in). If application emojis are unavailable it uploads it into each server where it has **Manage Expressions** (including servers it joins later). No manual emoji upload is needed.
 - **Presence**: the bot status only rotates between **`Docke Working In Your Job`** and **`Docke Run In: <server count>`**. Thinking feedback is never written to the bot status (it would flicker with many servers/commands and hit Discord's presence rate limit).
 - **Thinking card**: when a command starts, the bot replies with a temporary **`Docke Think..`** card and then **edits that same message** with the result (or the error card), so every command leaves exactly one message behind.
@@ -49,6 +49,7 @@ DockeDock is a prefix-command Discord system bot for a Deobfuscation community: 
 | `.trustinvite <add|remove|list> [invite]` | Manage trusted invite codes for automode. |
 | `.nsfw <on|off|status|channel #ch>` | Image moderation settings and review channel. |
 | `.antiraid <status|on|off|allow|remove|list|limit|endraid>` | Anti-raid settings and trusted-bot allowlist for kicks on unauthorized bot joins. |
+| `.traps [status|spam on|off|name <name>|mrbest on|off|hackers on|off|duration <time>]` | Decoy protection traps (see below). `.traps` with no arguments opens the interactive trap panel. |
 
 ### Information
 
@@ -56,7 +57,18 @@ DockeDock is a prefix-command Discord system bot for a Deobfuscation community: 
 
 ### Utility
 
-`.help [command]` (category overview or details for one command), `.steal` (copy a custom emoji into the server: mention it, write its name, or reply to a message containing it; up to 5 emojis at once, with size and slot checks).
+`.help [command]` (category overview or details for one command).
+
+`.steal` copies a custom emoji into the server: mention it, write its name, or reply to a message containing it (up to 5 emojis at once, with size and slot checks). Every stolen emoji is renamed with the source server prefix (`<server>_<emoji>`, for example `arena_hiii`) so the original owner's name and credit are replaced instead of copied. The server owner (or a member with **Manage Server**) can change the pattern:
+
+| Command | Description |
+| --- | --- |
+| `.steal format` | Show the current naming format and an example. |
+| `.steal format {server}-{name}` | Use the source server name and the emoji name. |
+| `.steal format {N}~{name}` | Short tokens: `{N}` = server name, `{E}`/`{name}` = emoji name, `{id}` = emoji id. |
+| `.steal format reset` | Go back to the default `{server}_{name}`. |
+
+Discord only allows letters, digits and underscores in emoji names, so separators like `-` or `~` are stored as `_` (`arena_hiii`). A format without `{name}` is rejected so the emoji never loses its own name; if a name is already taken, `_2`, `_3` is appended automatically.
 
 ### Fun
 
@@ -69,6 +81,18 @@ DockeDock is a prefix-command Discord system bot for a Deobfuscation community: 
 | `.setlogs #channel` | Set the moderation log channel. |
 | `.protect <list|add|remove> <type> <resource>` | Protect channels, roles, emojis and stickers from `.kill`. |
 | `.kill` | Controlled cleanup flow with select menus, previews and typed confirmation. |
+
+## `.traps` protection traps
+
+`.traps` opens a Components V2 panel with buttons for the three traps. Each trap only acts on members **without** moderator permissions (Manage Messages / Administrator), and the server owner's account is never touched.
+
+| Trap | What it does |
+| --- | --- |
+| **A spams trap** | Creates **one** open decoy room (only one trap room ever exists) and posts a warning card inside it: anyone who writes there is **kicked** and their **new** message is deleted. Messages that existed before the trap was enabled are left untouched. A flagged account's new messages are removed for 30 minutes. The owner or a **Manage Server** member can pick the room name with the `Trap Room Name` button or `.traps spam name <name>`. Turning the trap off deletes the room. |
+| **A mrbest trap** | Watches accounts that spam **4 images** in a burst (12 seconds) or 4 images scattered across rooms (3 minutes) — the usual fake receipt / fake money proof spam. The images are deleted and the account is kicked. |
+| **A hackers trap** | Watches compromised accounts posting other servers' invites (validated against Discord, trusted invites exempt) or NSFW links. The message is deleted and the account receives a **temporary ban** (default 24 hours, configurable 1 minute – 7 days with `.traps hackers duration 6h` or the panel button) that is **lifted automatically** by the bot. Anyone who rejoins while the temporary ban is still active is banned again. |
+
+Temporary bans are stored in SQLite (`temp_bans` table) and survive bot restarts. The `Active Temp Bans` button lists the bans currently running and when each one ends. Every trap action is written to the moderation log channel.
 
 ## `.kill` cleanup flow
 
@@ -174,7 +198,14 @@ Runs offline checks for parsing, Components V2 limits, the unified card accent c
 
 ## Version
 
-**Docke v1.1** — released on GitHub as the `v1.1` tag/release.
+**Docke v1.2** — released on GitHub as the `v1.2` tag/release.
+
+### v1.2 changes
+- **New `.traps` command and protection system**: **A spams trap** (one decoy room; writing there gets you kicked and your new message deleted, old messages kept), **A mrbest trap** (kicks accounts that dump 4+ images in a burst — fake receipts / fake money proof), and **A hackers trap** (deletes other-server invites and NSFW links, then applies a **temporary** ban that is lifted automatically and blocks rejoin while active).
+- **`.traps` interactive panel** with buttons for each trap, trap room name (modal), temporary ban duration (modal), active temp bans and refresh.
+- **`.steal` naming**: stolen emojis are now named `<server>_<emoji>` by default (for example `arena_hiii`); the owner or a **Manage Server** member can change the format with `.steal format {N}~{name}` (tokens `{server}`/`{N}`, `{name}`/`{E}`, `{id}`) and reset it with `.steal format reset`.
+- **Embed style refresh**: the card layout is airier — a Large-spacing divider under the title, grouped body blocks, compact `label  value` rows in key/value blocks and an optional small subtitle line. All cards stay Components V2 with the same Docke yellow.
+- New SQLite table `temp_bans` for temporary bans that survive restarts.
 
 ### v1.1 changes
 - Fixed commands that crashed when discord.js emitted `messageCreate` without a `client` argument (`.call`, `.avatar`, `.banner`, `.infouser`, `.infoserver`, `.botinfo`, `.ping`, `.uptime`, `.antiraid allow`, `.steal` by name, invite validation). The client is now always resolved from `message.client`.

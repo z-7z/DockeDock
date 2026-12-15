@@ -514,7 +514,7 @@ async function main() {
       'steal', 'automode', 'nsfw', 'role', 'unrole', 'mange-r',
       'infouser', 'infoserver', 'avatar', 'servericon', 'membercount', 'botinfo', 'uptime', 'ping', 'prefix',
       'roleinfo', 'channelinfo', 'banner',
-      'antiraid', 'call', 'kill', 'setlogs', 'help', 'protect', 'trustinvite',
+      'antiraid', 'call', 'kill', 'setlogs', 'help', 'protect', 'trustinvite', 'traps',
       '8ball', 'coinflip', 'dice', 'compliment',
     ];
     for (const name of expected) {
@@ -527,7 +527,7 @@ async function main() {
     const categories = commands.getCommandsByCategory();
     assert.ok(categories.get('Moderation').length >= 7);
     assert.ok(categories.get('Information').length >= 8);
-    assert.ok(categories.get('Protection').length >= 3);
+    assert.ok(categories.get('Protection').length >= 4);
     assert.ok(categories.get('Fun').length >= 4);
   });
 
@@ -548,7 +548,7 @@ async function main() {
     const json = ui.card({ type: 'info', title: 'Docke Help', body: 'Body', timestamp: true }).toJSON();
     const text = JSON.stringify(json);
     assert.ok(text.includes('DockeDock System'), 'footer brand missing');
-    assert.ok(text.includes('Docke v1.1'), 'version label missing from footer');
+    assert.ok(text.includes('Docke v1.2'), 'version label missing from footer');
     const titleNode = json.components[0];
     const title = titleNode.content || titleNode.components?.[0]?.content || '';
     assert.ok(title.startsWith('## '), 'title must be a heading');
@@ -573,6 +573,605 @@ async function main() {
     assert.ok(ui.titleText('X').includes('<:Docke:999999999999999999>'));
     ui.resetDockeEmojiAvailability();
     assert.ok(ui.titleText('X').includes(':1582400428161630248>'));
+  });
+
+  // ------------------------------------------------------------ v1.2: style
+  await test('kvLines renders compact labelled lines inside the card', async () => {
+    const block = ui.kvLines([['Member', 'target (1)'], ['Reason', 'spam'], ['Ignored', '']]);
+    assert.ok(block.includes('`Member`  target (1)'), 'label/value pair must render');
+    assert.ok(block.includes('`Reason`  spam'));
+    assert.ok(!block.includes('Ignored'), 'empty values must be dropped');
+    assert.ok(!block.includes('\n\n'), 'pairs must not be separated by blank lines');
+    const built = ui.card({ type: 'info', title: 'Docke Info', blocks: [block] });
+    assert.ok(ui.validateCard(built).componentsOk);
+  });
+
+  await test('v1.2 card layout adds a divider above the body and keeps Large spacing', async () => {
+    const json = ui.card({ type: 'success', title: 'Docke Finished', body: '> done', timestamp: true }).toJSON();
+    const kinds = json.components.map(node => node.type);
+    // title (10), divider (14), body (10), separator (14), footer (10)
+    assert.strictEqual(kinds[0], 10);
+    assert.strictEqual(kinds[1], 14, 'a divider must follow the title');
+    assert.strictEqual(kinds[2], 10);
+    assert.strictEqual(json.components[1].divider, true, 'the header divider must be visible');
+    assert.strictEqual(json.components[1].spacing, 2, 'the header divider must use Large spacing');
+    const check = ui.validateCard(json);
+    assert.ok(check.componentsOk && check.textOk);
+    assert.ok(JSON.stringify(json).includes('Docke v1.2'));
+  });
+
+  await test('v1.2 subtitle option renders a small header line under the title', async () => {
+    const json = ui.card({ type: 'info', title: 'Docke Help', subtitle: '26 commands', body: 'body' }).toJSON();
+    const texts = json.components.filter(node => node.type === 10).map(node => node.content);
+    assert.ok(texts.includes('-# 26 commands'), 'subtitle must render as a small text line');
+  });
+
+  // ------------------------------------------------------- v1.2: steal names
+  await test('steal naming builds server_emoji names by default', async () => {
+    const naming = require('../src/utils/naming');
+    assert.strictEqual(
+      naming.buildEmojiName({ format: '{server}_{name}', serverName: 'Arena', emojiName: 'hiii', emojiId: '1' }),
+      'Arena_hiii',
+    );
+    assert.strictEqual(
+      naming.buildEmojiName({ format: '{server}_{name}', serverName: 'Another Server!', emojiName: 'Party', emojiId: '1' }),
+      'Another_Server_Party',
+    );
+    assert.strictEqual(
+      naming.buildEmojiName({ format: '{N}-{name}', serverName: 'arena', emojiName: 'hiii', emojiId: '1' }),
+      'arena_hiii',
+    );
+    assert.strictEqual(
+      naming.buildEmojiName({ format: '{N}~{name}', serverName: 'arena', emojiName: 'hiii', emojiId: '1' }),
+      'arena_hiii',
+    );
+    assert.strictEqual(
+      naming.buildEmojiName({ format: '{name}', serverName: 'arena', emojiName: 'hiii', emojiId: '1' }),
+      'hiii',
+    );
+    // Discord emoji names must be 2-32 chars of letters, digits and underscores.
+    const longName = naming.buildEmojiName({
+      format: '{server}_{name}',
+      serverName: 'Very Long Server Name Here',
+      emojiName: 'a_very_long_emoji_name_that_keeps_going',
+      emojiId: '1',
+    });
+    assert.ok(longName.length >= 2 && longName.length <= 32, `invalid length ${longName.length}`);
+    assert.ok(/^[A-Za-z0-9_]+$/.test(longName), `invalid characters in ${longName}`);
+  });
+
+  await test('steal naming format validation requires the name token', async () => {
+    const naming = require('../src/utils/naming');
+    assert.deepStrictEqual(naming.normalizeStealFormat('{server}-{name}'), { ok: true, format: '{server}-{name}' });
+    assert.strictEqual(naming.normalizeStealFormat('{server}').ok, false, 'a format without {name} would lose the emoji name');
+    assert.strictEqual(naming.normalizeStealFormat('   ').ok, false);
+    assert.strictEqual(naming.normalizeStealFormat('x'.repeat(200)).ok, false);
+    // A plain prefix without tokens keeps the emoji name.
+    assert.strictEqual(naming.normalizeStealFormat('steal_').format, 'steal__{name}');
+    // A server token without {name} is rejected.
+    assert.strictEqual(naming.normalizeStealFormat('{server}_').ok, false);
+  });
+
+  await test('steal naming picks a unique variant when the name is taken', async () => {
+    const naming = require('../src/utils/naming');
+    assert.strictEqual(naming.uniqueEmojiName('arena_hiii', ['arena_hiii']), 'arena_hiii_2');
+    assert.strictEqual(naming.uniqueEmojiName('arena_hiii', ['ARENA_HIII', 'arena_hiii_2']), 'arena_hiii_3');
+    assert.strictEqual(naming.uniqueEmojiName('arena_hiii', []), 'arena_hiii');
+    const longBase = 'x'.repeat(32);
+    const variant = naming.uniqueEmojiName(longBase, [longBase]);
+    assert.ok(variant.length <= 32 && variant.endsWith('_2'), 'variant must fit the 32 character limit');
+  });
+
+  // ---------------------------------------------------------- v1.2: traps
+  await test('trap room names are normalised to valid channel names', async () => {
+    const traps = require('../src/systems/traps');
+    assert.strictEqual(traps.normalizeTrapRoomName('Trap Room'), 'trap-room');
+    assert.strictEqual(traps.normalizeTrapRoomName('  Spam  Trap!!  '), 'spam-trap');
+    assert.strictEqual(traps.normalizeTrapRoomName(''), 'trap-room');
+    assert.ok(traps.normalizeTrapRoomName('x'.repeat(200)).length <= 90);
+  });
+
+  await test('spam trap does not touch old messages inside the trap room', async () => {
+    const traps = require('../src/systems/traps');
+    const settings = require('../src/systems/settings');
+    const guildId = 'g-trap-old';
+    settings.setTrapEnabled(guildId, 'spam', true);
+    settings.setTrapSpamChannelId(guildId, 'chan-trap');
+    settings.setTrapSpamActivatedAt(guildId, Date.now());
+
+    let deleted = false;
+    let kicked = false;
+    const oldMessage = {
+      guild: { id: guildId, ownerId: 'owner', members: { me: null } },
+      channelId: 'chan-trap',
+      createdTimestamp: Date.now() - 24 * 3600 * 1000,
+      member: {
+        id: 'u1',
+        guild: { id: guildId },
+        permissions: { has: () => false },
+        kick: async () => {
+          kicked = true;
+        },
+      },
+      author: { id: 'u1', username: 'user', bot: false },
+      content: 'old message',
+      delete: async () => {
+        deleted = true;
+      },
+      channel: { messages: { delete: async () => {} } },
+    };
+    const handled = await traps.handleSpamTrapMessage(oldMessage);
+    assert.strictEqual(handled, false, 'messages from before the trap activation are ignored');
+    assert.strictEqual(deleted, false);
+    assert.strictEqual(kicked, false);
+    traps._internal.reset();
+  });
+
+  await test('spam trap deletes a new message and kicks the writer once', async () => {
+    const traps = require('../src/systems/traps');
+    const settings = require('../src/systems/settings');
+    const guildId = 'g-trap-new';
+    settings.setTrapEnabled(guildId, 'spam', true);
+    settings.setTrapSpamChannelId(guildId, 'chan-trap');
+    settings.setTrapSpamActivatedAt(guildId, Date.now() - 1000);
+
+    let deletes = 0;
+    let kicks = 0;
+    const makeMessage = () => ({
+      guild: {
+        id: guildId,
+        name: 'Trap Server',
+        ownerId: 'owner',
+        members: {
+          me: {
+            id: 'bot',
+            permissions: { has: flag => flag === 1099511627776n || flag === 2n || flag === 8192n || flag === 4n },
+            roles: { highest: { position: 50, comparePositionTo: () => 1 } },
+          },
+        },
+        roles: { cache: new Map() },
+      },
+      channelId: 'chan-trap',
+      createdTimestamp: Date.now(),
+      member: {
+        id: 'u2',
+        guild: { id: guildId },
+        // No moderator permissions (fake permission object).
+        permissions: { has: () => false },
+        kick: async () => {
+          kicks += 1;
+        },
+        roles: { highest: { position: 1, comparePositionTo: () => -1 } },
+      },
+      author: { id: 'u2', username: 'spammer', bot: false },
+      content: 'hello trap',
+      delete: async () => {
+        deletes += 1;
+      },
+      channel: { messages: { delete: async () => {} } },
+    });
+    const first = await traps.handleSpamTrapMessage(makeMessage());
+    assert.strictEqual(first, true);
+    assert.strictEqual(deletes, 1, 'the new trap message must be deleted');
+    assert.strictEqual(kicks, 1, 'the writer must be kicked');
+    // A follow-up message right away must be removed without another kick.
+    const second = await traps.handleSpamTrapMessage(makeMessage());
+    assert.strictEqual(second, true);
+    assert.strictEqual(deletes, 2);
+    assert.strictEqual(kicks, 1, 'kick is deduped for rapid messages');
+    traps._internal.reset();
+  });
+
+  await test('spam trap never punishes staff or the owner', async () => {
+    const traps = require('../src/systems/traps');
+    const settings = require('../src/systems/settings');
+    const guildId = 'g-trap-staff';
+    settings.setTrapEnabled(guildId, 'spam', true);
+    settings.setTrapSpamChannelId(guildId, 'chan-trap');
+    settings.setTrapSpamActivatedAt(guildId, Date.now() - 1000);
+
+    const staffMessage = {
+      guild: { id: guildId, ownerId: 'owner', members: { me: null } },
+      channelId: 'chan-trap',
+      createdTimestamp: Date.now(),
+      member: { id: 'staff', permissions: { has: () => true } },
+      author: { id: 'staff', username: 'staff', bot: false },
+      content: 'staff test',
+      delete: async () => {
+        throw new Error('should not delete');
+      },
+      channel: { messages: { delete: async () => {} } },
+    };
+    const handled = await traps.handleSpamTrapMessage(staffMessage);
+    assert.strictEqual(handled, false);
+    traps._internal.reset();
+  });
+
+  await test('mrbest trap fires on 4 images in a burst and kicks once', async () => {
+    const traps = require('../src/systems/traps');
+    const settings = require('../src/systems/settings');
+    const guildId = 'g-mrbest';
+    settings.setTrapEnabled(guildId, 'mrbest', true);
+    traps._internal.reset();
+
+    let kicks = 0;
+    const makeMessage = (imageCount) => ({
+      guild: {
+        id: guildId,
+        name: 'Mrbest Server',
+        ownerId: 'owner',
+        members: {
+          me: {
+            id: 'bot',
+            permissions: { has: () => true },
+            roles: { highest: { position: 50, comparePositionTo: () => 1 } },
+          },
+        },
+        roles: { cache: new Map() },
+        channels: { cache: new Map() },
+      },
+      channelId: 'chan-general',
+      createdTimestamp: Date.now(),
+      member: {
+        id: 'u3',
+        guild: { id: guildId },
+        permissions: { has: () => false },
+        roles: { highest: { position: 1, comparePositionTo: () => -1 } },
+        kick: async () => {
+          kicks += 1;
+        },
+      },
+      author: { id: 'u3', username: 'fakemoney', bot: false },
+      content: '',
+      attachments: new Map(Array.from({ length: imageCount }, (_, i) => [`a${i}`, { contentType: 'image/png', name: `receipt${i}.png`, url: `https://cdn.discordapp.com/a${i}.png` }])),
+      embeds: [],
+      channel: { messages: { fetch: async () => new Map(), delete: async () => {} } },
+      delete: async () => {},
+    });
+    // 3 images do not trigger.
+    const r1 = await traps.handleMrbestMessage(makeMessage(3));
+    assert.strictEqual(r1.action, 'tracked');
+    assert.strictEqual(kicks, 0);
+    // The 4th image in the burst triggers the trap.
+    const r2 = await traps.handleMrbestMessage(makeMessage(1));
+    assert.strictEqual(r2.action, 'triggered');
+    assert.strictEqual(kicks, 1, 'the image spammer must be kicked');
+    assert.ok(traps.countImages(makeMessage(4)) === 4, 'image counting must see all attachments');
+    traps._internal.reset();
+  });
+
+  await test('hackers trap detects NSFW links and other-server invites', async () => {
+    const traps = require('../src/systems/traps');
+    const settings = require('../src/systems/settings');
+    const guildId = 'g-hackers';
+    settings.setTrapEnabled(guildId, 'hackers', true);
+    settings.setHackersBanDurationSeconds(guildId, 3600);
+
+    const nsfw = traps.detectHackersContent({ content: 'free stuff https://pornhub.com/view_video?viewkey=abc' });
+    assert.strictEqual(nsfw.hasNsfwUrl, true);
+    const invite = traps.detectHackersContent({ content: 'join https://discord.gg/abc123' });
+    assert.strictEqual(invite.invites.length, 1);
+    const safe = traps.detectHackersContent({ content: 'https://github.com/z-7z/DockeDock' });
+    assert.strictEqual(safe.hasNsfwUrl, false);
+    assert.strictEqual(safe.invites.length, 0);
+  });
+
+  await test('hackers trap deletes the message and applies a temporary ban', async () => {
+    const traps = require('../src/systems/traps');
+    const settings = require('../src/systems/settings');
+    const db = require('../src/utils/db');
+    const guildId = 'g-hackers-ban';
+    settings.setTrapEnabled(guildId, 'hackers', true);
+    settings.setHackersBanDurationSeconds(guildId, 3600);
+
+    let banned = null;
+    let deleted = false;
+    const message = {
+      guild: {
+        id: guildId,
+        name: 'Hacked Server',
+        ownerId: 'owner',
+        members: {
+          me: {
+            id: 'bot',
+            permissions: { has: () => true },
+            roles: { highest: { position: 50, comparePositionTo: () => 1 } },
+          },
+        },
+        roles: { cache: new Map() },
+        members: {
+          me: {
+            id: 'bot',
+            permissions: { has: () => true },
+            roles: { highest: { position: 50, comparePositionTo: () => 1 } },
+          },
+          ban: async (userId, options) => {
+            banned = { userId, options };
+          },
+        },
+      },
+      guildId,
+      channelId: 'chan-general',
+      createdTimestamp: Date.now(),
+      member: {
+        id: 'u4',
+        guild: { id: guildId },
+        permissions: { has: () => false },
+        roles: { highest: { position: 1, comparePositionTo: () => -1 } },
+      },
+      author: { id: 'u4', username: 'compromised', bot: false },
+      content: 'check this https://pornhub.com/x',
+      attachments: new Map(),
+      embeds: [],
+      client: { user: { id: 'bot' } },
+      delete: async () => {
+        deleted = true;
+      },
+      channel: { messages: { delete: async () => {} } },
+    };
+    const result = await traps.handleHackersMessage(message, message.client);
+    assert.strictEqual(result.action, 'banned');
+    assert.strictEqual(deleted, true, 'the message must be deleted');
+    assert.ok(banned, 'the user must be banned');
+    assert.strictEqual(banned.userId, 'u4');
+    assert.ok(banned.options.reason.includes('temporary'), 'the reason must say it is temporary');
+    const record = traps.isTempBanned(guildId, 'u4');
+    assert.ok(record, 'the temporary ban must be stored');
+    db.removeTempBan(guildId, 'u4');
+    traps._internal.reset();
+  });
+
+  await test('temporary ban watcher lifts expired bans automatically', async () => {
+    const traps = require('../src/systems/traps');
+    const db = require('../src/utils/db');
+    const guildId = 'g-tempban-watch';
+    db.addTempBan(guildId, 'u5', Date.now() - 1000, 'expired test ban', 'bot');
+    db.addTempBan(guildId, 'u6', Date.now() + 3600 * 1000, 'active test ban', 'bot');
+    const unbanned = [];
+    const client = {
+      guilds: {
+        cache: new Map([
+          [
+            guildId,
+            {
+              id: guildId,
+              members: {
+                unban: async userId => {
+                  unbanned.push(userId);
+                },
+              },
+              channels: { cache: new Map() },
+            },
+          ],
+        ]),
+      },
+    };
+    const lifted = await traps.processExpiredTempBans(client);
+    assert.ok(lifted.some(entry => entry.userId === 'u5' && entry.unbanned), 'the expired ban must be lifted');
+    assert.ok(!lifted.some(entry => entry.userId === 'u6'), 'active bans must stay');
+    assert.strictEqual(db.getTempBan(guildId, 'u5'), null, 'the expired record must be removed');
+    assert.ok(db.getTempBan(guildId, 'u6'), 'the active record must remain');
+    db.removeTempBan(guildId, 'u6');
+  });
+
+  await test('traps panel renders buttons for the three traps and config', async () => {
+    const traps = require('../src/systems/traps');
+    const guild = { id: 'g-panel', name: 'Panel Server' };
+    const built = traps.renderTrapPanel(guild, '> notice');
+    const json = built.toJSON();
+    const text = JSON.stringify(json);
+    assert.ok(text.includes('A spams trap'));
+    assert.ok(text.includes('A mrbest trap'));
+    assert.ok(text.includes('A hackers trap'));
+    assert.ok(text.includes('traps:roomname'));
+    assert.ok(text.includes('traps:duration'));
+    assert.ok(text.includes('traps:tempbans'));
+    const check = ui.validateCard(json);
+    assert.ok(check.componentsOk, `components ${check.components}`);
+    assert.ok(check.textOk, `text ${check.textLength}`);
+  });
+
+  await test('traps command status and toggles persist in SQLite', async () => {
+    const commands = require('../src/systems/commands');
+    const settings = require('../src/systems/settings');
+    const guildId = 'g-traps-cmd';
+    const guild = {
+      id: guildId,
+      name: 'Traps Server',
+      ownerId: 'owner1',
+      members: { me: { id: 'bot1', permissions: { has: () => true, toArray: () => [] } } },
+      channels: { cache: new Map(), create: async () => ({ id: 'new-chan', name: 'trap-room' }) },
+      roles: { cache: new Map() },
+    };
+    const payloads = [];
+    const reply = async cardOrPayload => {
+      payloads.push(ui.payloadFromCard(cardOrPayload, {}));
+      return { id: 'm1', edit: async () => ({}) };
+    };
+    const cmd = commands.getCommand('traps');
+    const mk = args => ({
+      client: { user: { id: 'bot1' } },
+      guild,
+      member: { id: 'owner1', user: { id: 'owner1', username: 'owner' }, permissions: { has: () => true } },
+      channel: { id: 'c1' },
+      author: { id: 'owner1' },
+      prefix: '.',
+      command: cmd,
+      rawArgs: args,
+      args: args.split(/\s+/),
+      reply,
+      isOwner: true,
+    });
+    await cmd.execute(mk('status'));
+    await cmd.execute(mk('mrbest on'));
+    assert.strictEqual(settings.isTrapEnabled(guildId, 'mrbest'), true);
+    await cmd.execute(mk('mrbest off'));
+    assert.strictEqual(settings.isTrapEnabled(guildId, 'mrbest'), false);
+    await cmd.execute(mk('hackers duration 2h'));
+    assert.strictEqual(settings.getHackersBanDurationSeconds(guildId), 7200);
+    await cmd.execute(mk('spam name Trap Room'));
+    assert.strictEqual(settings.getTrapSpamName(guildId), 'trap-room');
+    const text = JSON.stringify(payloads.map(p => JSON.stringify(p)));
+    assert.ok(text.includes('Docke Traps Status'));
+    assert.ok(text.includes('Docke Traps'));
+    await assert.rejects(() => cmd.execute(mk('hackers duration nope')), /duration/i);
+    await assert.rejects(() => cmd.execute(mk('bogus')), /Unknown trap option/i);
+  });
+
+  await test('steal format command shows and updates the naming format', async () => {
+    const commands = require('../src/systems/commands');
+    const settings = require('../src/systems/settings');
+    const guildId = 'g-steal-format';
+    const guild = {
+      id: guildId,
+      name: 'Arena',
+      ownerId: 'owner1',
+      members: { me: { id: 'bot1', permissions: { has: () => true, toArray: () => [] } } },
+      channels: { cache: new Map() },
+      emojis: { cache: new Map() },
+    };
+    const payloads = [];
+    const reply = async cardOrPayload => {
+      payloads.push(ui.payloadFromCard(cardOrPayload, {}));
+      return { id: 'm1', edit: async () => ({}) };
+    };
+    const cmd = commands.getCommand('steal');
+    const mk = args => ({
+      client: { user: { id: 'bot1' }, guilds: { cache: new Map() } },
+      guild,
+      member: { id: 'owner1', user: { id: 'owner1', username: 'owner' }, permissions: { has: () => true } },
+      channel: { id: 'c1' },
+      author: { id: 'owner1' },
+      prefix: '.',
+      command: cmd,
+      rawArgs: args,
+      args: args.split(/\s+/),
+      reply,
+      isOwner: true,
+    });
+    await cmd.execute(mk('format'));
+    assert.ok(JSON.stringify(payloads[0]).includes('{server}_{name}'), 'default format must be shown');
+    await cmd.execute(mk('format {N}~{name}'));
+    assert.strictEqual(settings.getStealFormat(guildId), '{N}~{name}');
+    assert.ok(JSON.stringify(payloads[1]).includes('Arena_hiii'), 'the example must show the normalized Discord name');
+    await cmd.execute(mk('format reset'));
+    assert.strictEqual(settings.getStealFormat(guildId), null);
+    await assert.rejects(() => cmd.execute(mk('format {server}')), /\{name\}/);
+  });
+
+  await test('traps panel buttons toggle traps and rename the trap room', async () => {
+    const traps = require('../src/systems/traps');
+    const settings = require('../src/systems/settings');
+    const guildId = 'g-panel-buttons';
+    const guild = {
+      id: guildId,
+      name: 'Panel Server',
+      ownerId: 'owner',
+      members: { me: { id: 'bot', permissions: { has: () => true, toArray: () => [] } } },
+      channels: { cache: new Map(), create: async () => ({ id: 'trap-chan', name: 'trap-room', setName: async () => {} }) },
+      roles: { cache: new Map() },
+    };
+    const updates = [];
+    const interaction = {
+      guild,
+      guildId,
+      channelId: 'c1',
+      user: { id: 'owner', username: 'owner' },
+      member: { id: 'owner', permissions: { has: () => true } },
+      message: { id: 'msg1' },
+      update: async payload => {
+        updates.push(payload);
+      },
+      reply: async payload => {
+        updates.push(payload);
+      },
+      showModal: async modal => {
+        updates.push({ modal: modal.toJSON ? modal.toJSON() : modal });
+      },
+      fields: { getTextInputValue: () => '' },
+    };
+    await traps._internal.handlePanelButton(interaction, 'mrbest', []);
+    assert.strictEqual(settings.isTrapEnabled(guildId, 'mrbest'), true, 'mrbest trap must be toggled on');
+    await traps._internal.handlePanelButton(interaction, 'mrbest', []);
+    assert.strictEqual(settings.isTrapEnabled(guildId, 'mrbest'), false, 'mrbest trap must toggle off');
+    await traps._internal.handlePanelButton(interaction, 'hackers', []);
+    assert.strictEqual(settings.isTrapEnabled(guildId, 'hackers'), true);
+    // The room-name button opens a modal instead of toggling instantly.
+    await traps._internal.handlePanelButton(interaction, 'roomname', []);
+    assert.ok(updates.some(entry => entry.modal), 'the room name button must open a modal');
+    // Modal submit updates the stored room name.
+    interaction.fields = { getTextInputValue: () => 'My Trap Room' };
+    interaction.isFromMessage = () => false;
+    interaction.replied = false;
+    interaction.deferred = false;
+    interaction.editReply = async payload => {
+      updates.push(payload);
+    };
+    await traps._internal.handlePanelModal(interaction, 'roomname');
+    assert.strictEqual(settings.getTrapSpamName(guildId), 'my-trap-room');
+    traps._internal.reset();
+  });
+
+  await test('steal copies an emoji using the server-prefixed name', async () => {
+    const commands = require('../src/systems/commands');
+    const guildId = 'g-steal-e2e';
+    const created = [];
+    const guild = {
+      id: guildId,
+      name: 'Arena',
+      ownerId: 'owner',
+      premiumTier: 0,
+      members: { me: { id: 'bot', permissions: { has: () => true, toArray: () => [] } } },
+      channels: { cache: new Map() },
+      emojis: {
+        cache: new Map(),
+        create: async payload => {
+          created.push(payload);
+          return { id: '999999999999999999', name: payload.name, animated: false };
+        },
+      },
+    };
+    const payloads = [];
+    const reply = async cardOrPayload => {
+      payloads.push(ui.payloadFromCard(cardOrPayload, {}));
+      return { id: 'm1', edit: async () => ({}) };
+    };
+    const otherGuild = {
+      id: 'g-source',
+      name: 'Other Server',
+      emojis: { cache: new Map([['777777777777777777', { id: '777777777777777777', name: 'hiii', animated: false }]]) },
+    };
+    const cmd = commands.getCommand('steal');
+    const ctx = {
+      client: { user: { id: 'bot' }, guilds: { cache: new Map([[guildId, guild], ['g-source', otherGuild]]) } },
+      guild,
+      member: { id: 'owner', user: { id: 'owner', username: 'owner' }, permissions: { has: () => true } },
+      channel: { id: 'c1' },
+      author: { id: 'owner' },
+      prefix: '.',
+      command: cmd,
+      rawArgs: 'hiii',
+      args: ['hiii'],
+      reply,
+      isOwner: true,
+    };
+    // Stub the CDN download so the test stays offline.
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => 'image/png' },
+      arrayBuffer: async () => new Uint8Array([137, 80, 78, 71]).buffer,
+    });
+    try {
+      // Fake the message channel (no reply reference needed for name lookup).
+      await cmd.execute(ctx);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+    assert.strictEqual(created.length, 1, 'the emoji must be created once');
+    assert.ok(/^Other_Server_hiii$/.test(created[0].name), `unexpected emoji name ${created[0].name}`);
+    assert.ok(JSON.stringify(payloads[0]).includes('Other_Server_hiii'), 'the result card must show the new name');
   });
 
   await test('presence rotates between "Docke Working In Your Job" and the server count', async () => {

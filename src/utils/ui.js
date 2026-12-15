@@ -31,7 +31,7 @@ const {
 const DOCKE_EMOJI_ID = '1582400428161630248';
 const DOCKE_EMOJI = `<:Docke:${DOCKE_EMOJI_ID}>`;
 const FOOTER_BRAND = 'DockeDock System';
-const VERSION_LABEL = 'Docke v1.1';
+const VERSION_LABEL = 'Docke v1.2';
 
 // 0 = unknown, 1 = available, -1 = unavailable. Defaults to available so the
 // branded title is used until the bot positively knows the emoji is missing.
@@ -237,7 +237,10 @@ function card(options = {}) {
     container.addTextDisplayComponents(titleComponent);
   }
 
-  container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
+  // Optional one-line sub-header shown right under the title.
+  if (options.subtitle !== undefined && options.subtitle !== null && String(options.subtitle).length) {
+    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${clampText(options.subtitle, 200)}`));
+  }
 
   const bodyBlocks = [];
   if (options.body !== undefined && options.body !== null && String(options.body).length) {
@@ -249,6 +252,9 @@ function card(options = {}) {
     }
   }
 
+  const mediaItems = normalizeMediaList(options.media);
+  const rows = Array.isArray(options.rows) ? options.rows.filter(Boolean) : [];
+
   // Clamp text blocks to the shared Components V2 text budget.
   const footerEnabled = options.footer !== false;
   const footerText =
@@ -259,16 +265,30 @@ function card(options = {}) {
   const reserved = titleComponent.data.content.length + footerLine.length + 40;
   let budget = Math.max(200, MAX_TEXT_BUDGET - reserved);
 
+  const spacer = () =>
+    new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Large);
+
+  // A prominent divider under the header whenever the card has a body.
+  if (bodyBlocks.length || mediaItems.length || rows.length || footerLine) {
+    container.addSeparatorComponents(spacer());
+  }
+
+  let renderedBlocks = 0;
   for (const block of bodyBlocks) {
     if (budget <= 0) break;
+    if (renderedBlocks > 0) {
+      container.addSeparatorComponents(new SeparatorBuilder().setDivider(false).setSpacing(SeparatorSpacingSize.Large));
+    }
     const clamped = clampText(block, Math.max(40, budget));
     container.addTextDisplayComponents(new TextDisplayBuilder().setContent(clamped));
     budget -= clamped.length + 8;
-    container.addSeparatorComponents(new SeparatorBuilder().setDivider(false).setSpacing(SeparatorSpacingSize.Small));
+    renderedBlocks += 1;
   }
 
-  const mediaItems = normalizeMediaList(options.media);
   if (mediaItems.length) {
+    if (renderedBlocks > 0) {
+      container.addSeparatorComponents(new SeparatorBuilder().setDivider(false).setSpacing(SeparatorSpacingSize.Large));
+    }
     const gallery = new MediaGalleryBuilder();
     for (const item of mediaItems.slice(0, 10)) {
       gallery.addItems(
@@ -280,10 +300,11 @@ function card(options = {}) {
     container.addMediaGalleryComponents(gallery);
   }
 
-  if (Array.isArray(options.rows) && options.rows.length) {
-    for (const row of options.rows) {
-      if (row) container.addActionRowComponents(row);
+  if (rows.length) {
+    if (renderedBlocks > 0 || mediaItems.length) {
+      container.addSeparatorComponents(new SeparatorBuilder().setDivider(false).setSpacing(SeparatorSpacingSize.Small));
     }
+    for (const row of rows) container.addActionRowComponents(row);
   }
 
   if (footerLine) {
@@ -372,9 +393,10 @@ function kvLines(pairs, options = {}) {
   const lines = [];
   for (const [label, value] of pairs) {
     if (value === undefined || value === null || value === '') continue;
-    lines.push(`**${label}**\n${value}`);
+    // A compact, modern "label → value" layout keeps long cards readable.
+    lines.push(`\`${label}\`  ${value}`);
   }
-  return clampText(lines.join('\n\n'), maxChars);
+  return clampText(lines.join('\n'), maxChars);
 }
 
 module.exports = {
