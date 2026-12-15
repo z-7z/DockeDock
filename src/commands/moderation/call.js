@@ -90,6 +90,8 @@ module.exports = {
       card({
         type: 'success',
         title: 'Docke Finished',
+        icon: 'megaphone',
+        iconGuild: guild.id,
         body: 'The private notification was delivered successfully.',
         blocks: [
           kvLines([

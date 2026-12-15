@@ -66,6 +66,8 @@ module.exports = {
       card({
         type: 'info',
         title: 'Docke Server Info',
+        icon: 'info',
+        iconGuild: ctx.guild?.id,
         thumbnail: thumbnail ? { url: thumbnail, description: 'Server icon' } : null,
         blocks: [
           kvLines(lines),

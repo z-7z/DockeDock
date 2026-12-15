@@ -59,6 +59,8 @@ module.exports = {
         card({
           type: 'info',
           title: 'Docke Protected Resources',
+          icon: 'shield',
+          iconGuild: ctx.guild?.id,
           body: lines.length ? lines.join('\n') : 'No protected resources are configured for this server.',
           blocks: [
             '**Important**\nThe @everyone role, managed roles, roles and channels I cannot manage, and the active cleanup channel are always protected automatically.',
@@ -114,6 +116,8 @@ module.exports = {
       card({
         type: 'success',
         title: 'Docke Finished',
+        icon: 'shield',
+        iconGuild: ctx.guild?.id,
         blocks: [
           kvLines([
             ['Type', TYPE_LABELS[type]],

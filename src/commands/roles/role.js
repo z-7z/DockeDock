@@ -42,6 +42,8 @@ async function run(ctx, action) {
     card({
       type: 'success',
       title: 'Docke Finished',
+      icon: 'user',
+      iconGuild: guild?.id,
       blocks: [
         kvLines([
           ['Member', `${escapeText(target.user.username, 64)} (${target.id})`],

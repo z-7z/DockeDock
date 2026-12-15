@@ -8,7 +8,6 @@ const {
 } = require('../../systems/commands');
 const { card, escapeText, kvLines } = require('../../utils/ui');
 const { UserError } = require('../../utils/errors');
-const { OFFICIAL_INVITE_URL } = require('../../utils/links');
 
 const CATEGORY_BLURB = {
   Moderation: 'keep the server clean and safe',
@@ -59,6 +58,8 @@ module.exports = {
         card({
           type: 'info',
           title: 'Docke Help',
+          icon: 'info',
+          iconGuild: ctx.guild?.id,
           body: `### \`${prefix}${command.name}\``,
           blocks: [kvLines(lines), '-# Run the command with the prefix shown above.'],
           timestamp: true,
@@ -87,11 +88,10 @@ module.exports = {
       card({
         type: 'info',
         title: 'Docke Help',
+        icon: 'info',
+        iconGuild: ctx.guild?.id,
         body: `> Overview of all **${total}** commands across **${order.length}** categories.`,
-        blocks: [
-          ...blocks,
-          `-# Official Server: ${OFFICIAL_INVITE_URL}`,
-        ],
+        blocks,
         timestamp: true,
       }),
     );

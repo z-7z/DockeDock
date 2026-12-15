@@ -84,6 +84,8 @@ module.exports = {
       card({
         type: 'success',
         title: 'Docke Finished',
+        icon: 'gear',
+        iconGuild: guild.id,
         body: `> <#${target.id}> is now locked. Members can no longer send messages there.`,
         blocks: [kvLines([['Channel', `<#${target.id}>`], ['Locked By', `<@${member.id}>`], ['Unlock', `.unlock <#${target.id}>`]])],
         timestamp: true,

@@ -22,6 +22,8 @@ function statusCard(guild) {
   return card({
     type: enabled ? 'success' : 'neutral',
     title: 'Docke Image Moderation',
+    icon: 'shield',
+    iconGuild: guild?.id,
     blocks: [
       kvLines([
         ['Image Moderation', enabled ? 'Enabled' : 'Disabled'],

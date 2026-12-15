@@ -40,14 +40,12 @@ const {
   thinkingCard,
   actionRow,
   button,
-  ButtonStyle,
 } = require('../utils/ui');
 const { icon } = require('../utils/icons');
 const { isAcknowledged, updateCard } = require('../utils/interact');
 const { registerNamespace } = require('./interactions');
 const { logEvent, kvBlock, userLine } = require('./modlog');
 const { hasPermission } = require('../utils/discord');
-const { OFFICIAL_INVITE_URL } = require('../utils/links');
 
 const log = createLogger('Say');
 
@@ -134,11 +132,12 @@ function buildSayModal(channelId, options = {}) {
  */
 function buildSayPanel(channelId, guild) {
   const gid = guild?.id || null;
-  const shield = icon('shield', gid);
+  const megaphone = icon('megaphone', gid);
+  const gear = icon('gear', gid);
   return card({
     type: 'info',
     title: 'Docke Say',
-    body: `> Write a message that will be sent on behalf of **${escapeText(guild?.name || 'this server', 100)}'s** owner.`,
+    body: `> ${megaphone ? `${megaphone} ` : ''}Write a message that will be sent on behalf of **${escapeText(guild?.name || 'this server', 100)}'s** owner.`,
     blocks: [
       kvLines([
         ['Title', 'The message title'],
@@ -146,14 +145,13 @@ function buildSayPanel(channelId, guild) {
         ['Who can use it', 'Administrators only'],
         ['Channel', channelId ? `<#${channelId}>` : 'This channel'],
       ]),
-      `${shield ? `${shield} ` : ''}**Official Server**\n${OFFICIAL_INVITE_URL}`,
+      `${gear ? `${gear} ` : ''}The **Write Owner Message** button opens a window with two textboxes.`,
     ],
     rows: [
       actionRow(
         button({
           id: `say:open:${channelId || 'current'}`,
           label: 'Write Owner Message',
-          style: ButtonStyle.Primary,
         }),
       ),
     ],
@@ -171,18 +169,16 @@ function buildOwnerMessageCard(options = {}) {
   const title = sanitizeOwnerText(options.title, MAX_TITLE_LENGTH).replace(/\s+/g, ' ') || 'Announcement';
   const description = sanitizeOwnerText(options.description, MAX_DESCRIPTION_LENGTH);
   const ownerName = escapeText(options.ownerName || 'Server Owner', 64);
-  const avatar = options.ownerAvatar || null;
-  const shield = icon('shield', gid);
+  const crown = icon('crown', gid);
 
+  // v1.6: no owner picture (no thumbnail) — the owner name is only a plain
+  // signature line with the crown icon, and the official server link is not
+  // repeated on every owner message.
   return card({
     type: 'info',
     title,
-    thumbnail: avatar ? { url: avatar, description: 'Server Owner' } : undefined,
     body: description,
-    blocks: [
-      `— **${ownerName}**`,
-      `${shield ? `${shield} ` : ''}**Official Server**\n${OFFICIAL_INVITE_URL}`,
-    ],
+    blocks: [`${crown ? `${crown} ` : ''}— ${ownerName}`],
     timestamp: true,
   });
 }
@@ -241,7 +237,6 @@ async function postOwnerMessage({ guild, channel, title, description, actor, gui
     title,
     description,
     ownerName: owner.name,
-    ownerAvatar: owner.avatar,
     guildId: guild?.id || guildId || null,
   });
   const message = await channel.send(payloadFromCard(built));
@@ -364,20 +359,19 @@ async function handleSayModal(interaction, parts = {}) {
       guildId: interaction.guildId,
     });
     const gid = guild?.id || interaction.guildId || null;
-    const shield = icon('shield', gid);
+    const safe = icon('safe', gid);
     await deliverResult(
       interaction,
       card({
         type: 'success',
         title: 'Docke Finished',
-        body: `> The owner message **${escapeText(title, MAX_TITLE_LENGTH)}** was posted in <#${channel.id}>.`,
+        body: `> ${safe ? `${safe} ` : ''}The owner message **${escapeText(title, MAX_TITLE_LENGTH)}** was posted in <#${channel.id}>.`,
         blocks: [
           kvLines([
             ['Channel', `<#${channel.id}>`],
             ['Title', escapeText(title, MAX_TITLE_LENGTH)],
             ['Description', escapeText(description.slice(0, 200), 200)],
           ]),
-          `${shield ? `${shield} ` : ''}**Official Server**\n${OFFICIAL_INVITE_URL}`,
         ],
         timestamp: true,
       }),

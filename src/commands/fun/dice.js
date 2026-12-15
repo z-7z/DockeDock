@@ -29,6 +29,8 @@ module.exports = {
       card({
         type: 'neutral',
         title: 'Docke Dice',
+        icon: 'fun',
+        iconGuild: ctx.guild?.id,
         body: kvLines([
           ['Dice', rolls.join(', ')],
           ['Count', `${count}`],

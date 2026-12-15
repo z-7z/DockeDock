@@ -65,6 +65,8 @@ module.exports = {
       card({
         type: 'success',
         title: 'Docke Finished',
+        icon: 'safe',
+        iconGuild: guild.id,
         body: '> The ban was removed. The user can join again with a valid invite.',
         blocks: [
           kvLines([

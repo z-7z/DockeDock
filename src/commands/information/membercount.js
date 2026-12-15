@@ -31,6 +31,8 @@ module.exports = {
       card({
         type: 'info',
         title: 'Docke Member Count',
+        icon: 'user',
+        iconGuild: ctx.guild?.id,
         body: detail,
         timestamp: true,
       }),

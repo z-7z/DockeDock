@@ -17,6 +17,8 @@ module.exports = {
       card({
         type: 'info',
         title: 'Docke Prefix',
+        icon: 'gear',
+        iconGuild: ctx.guild?.id,
         body: kvLines([
           ['Current Prefix', `\`${escapeText(prefix, 8)}\``],
           ['Default Prefix', `\`${escapeText(config.prefix, 8)}\``],

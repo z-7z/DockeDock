@@ -73,6 +73,8 @@ module.exports = {
       card({
         type: 'success',
         title: 'Docke Finished',
+        icon: 'info',
+        iconGuild: guild.id,
         blocks: [
           kvLines([
             ['Member', `${escapeText(target.user.username, 64)} (${target.id})`],

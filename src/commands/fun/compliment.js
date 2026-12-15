@@ -37,6 +37,8 @@ module.exports = {
       card({
         type: 'success',
         title: 'Docke Compliment',
+        icon: 'fun',
+        iconGuild: ctx.guild?.id,
         body: `**${escapeText(targetUser.username, 64)}** ${line}`,
         timestamp: true,
       }),

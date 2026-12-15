@@ -31,6 +31,8 @@ module.exports = {
       card({
         type: gateway < 150 && rest !== null && rest < 500 ? 'success' : 'info',
         title: 'Docke Ping',
+        icon: 'clock',
+        iconGuild: ctx.guild?.id,
         body: kvLines(lines),
         timestamp: true,
       }),

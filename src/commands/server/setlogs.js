@@ -24,6 +24,8 @@ module.exports = {
         card({
           type: 'info',
           title: 'Docke Logs',
+          icon: 'gear',
+          iconGuild: ctx.guild?.id,
           body: kvLines([
             ['Log Channel', current ? `<#${current}>` : 'Not configured'],
             ['Usage', '`.setlogs #channel`'],
