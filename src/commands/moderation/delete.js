@@ -96,7 +96,7 @@ module.exports = {
 
     await logEvent(guild, {
       type: 'warning',
-      title: 'Messages Deleted',
+      title: 'Deleted Messages',
       blocks: [
         kvBlock([
           ['Channel', `<#${channel.id}>`],
@@ -126,7 +126,7 @@ module.exports = {
     await ctx.reply(
       card({
         type: deletedCount > 0 ? 'success' : 'warning',
-        title: 'Docke Messages Deleted',
+        title: 'Docke Deleted Messages',
         icon: deletedCount > 0 ? 'trash' : undefined,
         iconGuild: guild.id,
         blocks: [kvLines(lines)],

@@ -47,7 +47,7 @@ module.exports = {
       setAutomode(ctx.guild.id, enabled);
       await logEvent(ctx.guild, {
         type: 'info',
-        title: 'Configuration Changed',
+        title: 'Changed Configuration',
         blocks: [
           kvBlock([
             ['Setting', 'Automode (invite protection)'],

@@ -73,7 +73,7 @@ module.exports = {
 
     await logEvent(guild, {
       type: 'error',
-      title: 'Member Banned',
+      title: 'Banned Member',
       blocks: [
         kvBlock([
           ['Target', userLine(target.user)],
@@ -86,7 +86,7 @@ module.exports = {
 
     const result = card({
       type: 'success',
-      title: 'Docke Member Banned',
+      title: 'Docke Banned Member',
       icon: 'shield',
       iconGuild: guild.id,
       blocks: [

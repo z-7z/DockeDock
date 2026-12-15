@@ -116,7 +116,7 @@ module.exports = {
 
     await logEvent(guild, {
       type: 'config',
-      title: 'Configuration Changed',
+      title: 'Changed Configuration',
       blocks: [
         kvBlock([
           ['Setting', 'Channel slowmode'],
@@ -130,7 +130,7 @@ module.exports = {
     await ctx.reply(
       card({
         type: 'success',
-        title: 'Docke Slowmode Updated',
+        title: 'Docke Updated Slowmode',
         icon: 'clock',
         body: seconds
           ? `> Slowmode is now **${describeSlowmode(seconds)}** in <#${targetChannel.id}>.`

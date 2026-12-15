@@ -61,7 +61,7 @@ module.exports = {
       setAntiraid(guild.id, enabled);
       await logEvent(guild, {
         type: 'info',
-        title: 'Configuration Changed',
+        title: 'Changed Configuration',
         blocks: [
           kvBlock([
             ['Setting', 'Anti-raid'],
@@ -87,7 +87,7 @@ module.exports = {
       if (!added) throw new UserError('That bot is already on the trusted list.');
       await logEvent(guild, {
         type: 'info',
-        title: 'Configuration Changed',
+        title: 'Changed Configuration',
         blocks: [
           kvBlock([
             ['Setting', 'Trusted bot added'],
@@ -109,7 +109,7 @@ module.exports = {
       if (!removed) throw new UserError('That bot is not on the trusted list.');
       await logEvent(guild, {
         type: 'info',
-        title: 'Configuration Changed',
+        title: 'Changed Configuration',
         blocks: [
           kvBlock([
             ['Setting', 'Trusted bot removed'],

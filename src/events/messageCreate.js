@@ -94,7 +94,7 @@ async function handleAutomode(message, client) {
   const codes = untrusted.map(entry => entry.result.code || entry.candidate.code);
   await logEvent(guild, {
     type: 'info',
-    title: 'Invite Blocked',
+    title: 'Blocked Invite',
     blocks: [
       kvBlock([
         ['Author', userLine(message.author)],

@@ -30,7 +30,7 @@ module.exports = {
     await ctx.reply(
       card({
         type: 'info',
-        title: 'Docke Member Count',
+        title: 'Docke Counted Members',
         icon: 'user',
         iconGuild: ctx.guild?.id,
         body: detail,

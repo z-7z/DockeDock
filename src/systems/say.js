@@ -249,7 +249,7 @@ async function postOwnerMessage({ guild, channel, title, description, actor, gui
   if (guildForLog) {
     logEvent(guildForLog, {
       type: 'info',
-      title: 'Owner Message Sent',
+      title: 'Sent Owner Message',
       blocks: [
         kvBlock([
           ['Sent By', userLine(actor?.user || actor)],
@@ -369,7 +369,7 @@ async function handleSayModal(interaction, parts = {}) {
       interaction,
       card({
         type: 'success',
-        title: 'Docke Message Sent',
+        title: 'Docke Sent Message',
         body: `> ${safe ? `${safe} ` : ''}The owner message **${escapeText(title, MAX_TITLE_LENGTH)}** was posted in <#${channel.id}>.`,
         blocks: [
           kvLines([

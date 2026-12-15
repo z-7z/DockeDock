@@ -231,7 +231,7 @@ async function handleFormatCommand(ctx, formatArg) {
     await ctx.reply(
       card({
         type: 'success',
-        title: 'Docke Format Reset',
+        title: 'Docke Reset Format',
         icon: 'safe',
         iconGuild: ctx.guild?.id,
         body: '> The steal naming format was reset to the default.',
@@ -262,7 +262,7 @@ async function handleFormatCommand(ctx, formatArg) {
   await ctx.reply(
     card({
       type: 'success',
-      title: 'Docke Format Updated',
+      title: 'Docke Updated Format',
       icon: 'gear',
       iconGuild: ctx.guild?.id,
       body: '> The steal naming format was updated.',
@@ -281,7 +281,7 @@ async function handleFormatCommand(ctx, formatArg) {
 async function logFormatChange(ctx, format) {
   await logEvent(ctx.guild, {
     type: 'info',
-    title: 'Configuration Changed',
+    title: 'Changed Configuration',
     blocks: [
       kvBlock([
         ['Setting', 'Steal naming format'],
@@ -403,7 +403,7 @@ module.exports = {
     if (added.length) {
       await logEvent(guild, {
         type: 'info',
-        title: 'Emoji Added',
+        title: 'Added Emoji',
         blocks: [
           kvBlock([
             ['Added By', userLine(member.user)],
@@ -468,7 +468,7 @@ module.exports = {
     await ctx.reply(
       card({
         type: added.length ? 'success' : failed.length ? 'warning' : 'neutral',
-        title: added.length ? 'Docke Emoji Stolen' : 'Docke Info',
+        title: added.length ? 'Docke Stole Emoji' : 'Docke Info',
         icon: added.length ? 'safe' : 'info',
         iconGuild: ctx.guild?.id,
         body: added.length

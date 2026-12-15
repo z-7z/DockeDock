@@ -115,31 +115,31 @@ async function logEvent(guild, entry) {
 function eventTitle(type) {
   switch (type) {
     case 'ban':
-      return 'Member Banned';
+      return 'Banned Member';
     case 'kick':
-      return 'Member Kicked';
+      return 'Kicked Member';
     case 'warn':
-      return 'Member Warned';
+      return 'Warned Member';
     case 'unwarn':
-      return 'Warning Removed';
+      return 'Removed Warning';
     case 'timeout':
-      return 'Member Timed Out';
+      return 'Timed Out Member';
     case 'message-delete':
-      return 'Messages Deleted';
+      return 'Deleted Messages';
     case 'role-change':
-      return 'Role Changes';
+      return 'Updated Roles';
     case 'emoji':
-      return 'Emoji Update';
+      return 'Updated Emoji';
     case 'sticker':
-      return 'Sticker Update';
+      return 'Updated Sticker';
     case 'invite':
-      return 'Invite Blocked';
+      return 'Blocked Invite';
     case 'bot-join':
-      return 'Unauthorized Bot';
+      return 'Detected Unauthorized Bot';
     case 'nsfw':
-      return 'Image Moderation';
+      return 'Moderated Image';
     case 'cleanup':
-      return 'Server Cleanup';
+      return 'Cleaned Server';
     case 'config':
       return 'Configuration';
     default:

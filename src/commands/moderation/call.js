@@ -63,7 +63,7 @@ module.exports = {
 
     await logEvent(guild, {
       type: 'info',
-      title: 'Private Call Sent',
+      title: 'Sent Private Call',
       blocks: [
         kvBlock([
           ['Staff', userLine(member.user)],
@@ -89,7 +89,7 @@ module.exports = {
     await ctx.reply(
       card({
         type: 'success',
-        title: 'Docke Call Sent',
+        title: 'Docke Sent Call',
         icon: 'megaphone',
         iconGuild: guild.id,
         body: 'The private notification was delivered successfully.',

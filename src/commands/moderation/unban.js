@@ -51,7 +51,7 @@ module.exports = {
     const targetUser = ban.user || { id, username: 'Unknown User' };
     await logEvent(guild, {
       type: 'info',
-      title: 'Member Unbanned',
+      title: 'Unbanned Member',
       blocks: [
         kvBlock([
           ['Target', userLine(targetUser)],
@@ -64,7 +64,7 @@ module.exports = {
     await ctx.reply(
       card({
         type: 'success',
-        title: 'Docke Member Unbanned',
+        title: 'Docke Unbanned Member',
         icon: 'safe',
         iconGuild: guild.id,
         body: '> The ban was removed. The user can join again with a valid invite.',

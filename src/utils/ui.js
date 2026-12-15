@@ -34,7 +34,7 @@ const { icon: getIconMark } = require('./icons');
 const DOCKE_EMOJI_ID = '1582400428161630248';
 const DOCKE_EMOJI = `<:Docke:${DOCKE_EMOJI_ID}>`;
 const FOOTER_BRAND = 'DockeDock System';
-const VERSION_LABEL = 'Docke v1.7';
+const VERSION_LABEL = 'Docke v1.8';
 
 // 0 = unknown, 1 = available, -1 = unavailable. Defaults to available so the
 // branded title is used until the bot positively knows the emoji is missing.
@@ -96,14 +96,13 @@ function withIconMark(block, mark) {
   return `${mark} ${text}`;
 }
 
-// Brand yellow is the base identity; v1.7 adds soft status accents so the
-// user can recognise a result at a glance:
-//   success -> green, error -> red, warning -> orange, info/neutral -> yellow.
+// v1.8: one fixed embed colour for every card — Docke yellow. The v1.7
+// per-status accents were dropped because mixed colours looked inconsistent.
 const DOCKEDOCK_YELLOW = 0xffd427;
 const STATUS_COLORS = {
-  success: 0x3ba55d,
-  error: 0xed4245,
-  warning: 0xfaa61a,
+  success: DOCKEDOCK_YELLOW,
+  error: DOCKEDOCK_YELLOW,
+  warning: DOCKEDOCK_YELLOW,
   info: DOCKEDOCK_YELLOW,
   neutral: DOCKEDOCK_YELLOW,
 };

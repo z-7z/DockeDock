@@ -161,7 +161,7 @@ async function applyRoleChange(guild, actorMember, targetMember, role, action, s
   markOwnAction(guild.id, 'roles', targetMember.id);
   await logEvent(guild, {
     type: 'neutral',
-    title: 'Role Changes',
+    title: 'Updated Roles',
     blocks: [
       kvBlock([
         ['Member', userLine(targetMember.user)],

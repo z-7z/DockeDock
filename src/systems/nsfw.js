@@ -406,7 +406,7 @@ async function logModerationUnavailable(guild, reason) {
   log.warn('Image moderation could not run; images left untouched', { guildId: guild.id, reason });
   await logEvent(guild, {
     type: 'warning',
-    title: 'Image Moderation Unavailable',
+    title: 'Could Not Moderate Image',
     blocks: [
       '**Image moderation could not run.**\nThe image was left untouched. No message was deleted.',
       kvBlock([['Reason', escapeText(reason, 200)]]),
@@ -536,7 +536,7 @@ async function logExplicit(guild, message, target, score, deleted, meta = {}) {
   const topLabel = meta.topClass ? CLASS_LABELS[meta.topClass] || meta.topClass : null;
   await logEvent(guild, {
     type: 'success',
-    title: 'Image Moderation Action',
+    title: 'Moderated Image',
     blocks: [
       kvBlock([
         ['Decision', '**High-confidence explicit content**'],
@@ -586,7 +586,7 @@ async function sendToReview(guild, message, target, score, meta = {}) {
 
   const built = card({
     type: 'warning',
-    title: 'Image Review Needed',
+    title: 'Needs Image Review',
     body: `> Uncertain classification. The message was **not** deleted and is waiting for a moderator decision.`,
     blocks: [
       kvBlock([
@@ -638,7 +638,7 @@ async function sendToReview(guild, message, target, score, meta = {}) {
 async function logExplicitFallback(guild, message, target, score, meta = {}) {
   await logEvent(guild, {
     type: 'warning',
-    title: 'Image Review Needed',
+    title: 'Needs Image Review',
     blocks: [
       kvBlock([
         ['Decision', '**Uncertain classification; message left untouched**'],
@@ -691,7 +691,7 @@ async function handleReviewInteraction(interaction, action, reviewId) {
     removeReviewState(reviewId);
     const built = card({
       type: 'neutral',
-      title: 'Review Completed',
+      title: 'Completed Review',
       body: '> The image was **allowed** and the message was left untouched.',
       blocks: [
         kvBlock([
@@ -720,7 +720,7 @@ async function handleReviewInteraction(interaction, action, reviewId) {
 
   const built = card({
     type: deleted ? 'success' : 'warning',
-    title: 'Review Completed',
+    title: 'Completed Review',
     body: deleted
       ? '> The flagged message was deleted.'
       : '> The flagged message could not be deleted. It may already be removed.',
@@ -736,7 +736,7 @@ async function handleReviewInteraction(interaction, action, reviewId) {
 
   await logEvent(interaction.guild, {
     type: 'neutral',
-    title: 'Image Moderation Decision',
+    title: 'Decided On Image',
     blocks: [
       kvBlock([
         ['Decision', deleted ? 'Message deleted by moderator' : 'Deletion failed or already removed'],

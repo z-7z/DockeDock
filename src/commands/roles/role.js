@@ -41,7 +41,7 @@ async function run(ctx, action) {
   await ctx.reply(
     card({
       type: 'success',
-      title: action === 'add' ? 'Docke Role Added' : 'Docke Role Removed',
+      title: action === 'add' ? 'Docke Added Role' : 'Docke Removed Role',
       icon: 'user',
       iconGuild: guild?.id,
       blocks: [

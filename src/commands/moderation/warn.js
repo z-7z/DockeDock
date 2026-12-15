@@ -57,7 +57,7 @@ module.exports = {
 
     await logEvent(guild, {
       type: 'warning',
-      title: 'Member Warned',
+      title: 'Warned Member',
       blocks: [
         kvBlock([
           ['Target', userLine(target.user)],
@@ -72,7 +72,7 @@ module.exports = {
     await ctx.reply(
       card({
         type: 'success',
-        title: 'Docke Member Warned',
+        title: 'Docke Warned Member',
         icon: 'warning',
         iconGuild: guild.id,
         blocks: [
