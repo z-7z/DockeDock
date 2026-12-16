@@ -28,6 +28,15 @@ const KEYS = {
   TRAP_HACKERS_DURATION: 'trap_hackers_duration_seconds',
   WELCOME_CHANNEL: 'welcome_channel_id',
   WELCOME_MESSAGE: 'welcome_message',
+  // v2.0
+  LEAVE_CHANNEL: 'leave_channel_id',
+  LEAVE_MESSAGE: 'leave_message',
+  AUTOROLE_IDS: 'autorole_ids',
+  SELFROLES: 'self_roles',
+  VERIFY_ROLE: 'verify_role_id',
+  VERIFY_REMOVE_ROLE: 'verify_remove_role_id',
+  VERIFY_CHANNEL: 'verify_channel_id',
+  VERIFY_MESSAGE: 'verify_message_id',
 };
 
 function getSetting(guildId, key, fallback = null) {
@@ -191,6 +200,86 @@ function setWelcomeMessage(guildId, message) {
   return setSetting(guildId, KEYS.WELCOME_MESSAGE, message || null);
 }
 
+// ---------------------------------------------------------------- v2.0
+
+function getLeaveChannelId(guildId) {
+  const value = getSetting(guildId, KEYS.LEAVE_CHANNEL, null);
+  return typeof value === 'string' && value.length ? value : null;
+}
+
+function setLeaveChannelId(guildId, channelId) {
+  return setSetting(guildId, KEYS.LEAVE_CHANNEL, channelId || null);
+}
+
+function getLeaveMessage(guildId) {
+  const value = getSetting(guildId, KEYS.LEAVE_MESSAGE, null);
+  return typeof value === 'string' && value.trim().length ? value.trim() : null;
+}
+
+function setLeaveMessage(guildId, message) {
+  return setSetting(guildId, KEYS.LEAVE_MESSAGE, message || null);
+}
+
+function _idList(guildId, key) {
+  const value = getSetting(guildId, key, []);
+  if (!Array.isArray(value)) return [];
+  return value.map(String).filter(id => /^\d{15,25}$/.test(id));
+}
+
+function getAutoRoleIds(guildId) {
+  return _idList(guildId, KEYS.AUTOROLE_IDS);
+}
+
+function setAutoRoleIds(guildId, ids) {
+  const clean = Array.from(new Set((ids || []).map(String).filter(id => /^\d{15,25}$/.test(id))));
+  return setSetting(guildId, KEYS.AUTOROLE_IDS, clean);
+}
+
+function getSelfRoleIds(guildId) {
+  return _idList(guildId, KEYS.SELFROLES);
+}
+
+function setSelfRoleIds(guildId, ids) {
+  const clean = Array.from(new Set((ids || []).map(String).filter(id => /^\d{15,25}$/.test(id))));
+  return setSetting(guildId, KEYS.SELFROLES, clean);
+}
+
+function getVerifyRoleId(guildId) {
+  const value = getSetting(guildId, KEYS.VERIFY_ROLE, null);
+  return typeof value === 'string' && /^\d{15,25}$/.test(value) ? value : null;
+}
+
+function setVerifyRoleId(guildId, roleId) {
+  return setSetting(guildId, KEYS.VERIFY_ROLE, roleId || null);
+}
+
+function getVerifyRemoveRoleId(guildId) {
+  const value = getSetting(guildId, KEYS.VERIFY_REMOVE_ROLE, null);
+  return typeof value === 'string' && /^\d{15,25}$/.test(value) ? value : null;
+}
+
+function setVerifyRemoveRoleId(guildId, roleId) {
+  return setSetting(guildId, KEYS.VERIFY_REMOVE_ROLE, roleId || null);
+}
+
+function getVerifyChannelId(guildId) {
+  const value = getSetting(guildId, KEYS.VERIFY_CHANNEL, null);
+  return typeof value === 'string' && value.length ? value : null;
+}
+
+function setVerifyChannelId(guildId, channelId) {
+  return setSetting(guildId, KEYS.VERIFY_CHANNEL, channelId || null);
+}
+
+function getVerifyMessageId(guildId) {
+  const value = getSetting(guildId, KEYS.VERIFY_MESSAGE, null);
+  return typeof value === 'string' && value.length ? value : null;
+}
+
+function setVerifyMessageId(guildId, messageId) {
+  return setSetting(guildId, KEYS.VERIFY_MESSAGE, messageId || null);
+}
+
 function getStealFormat(guildId) {
   const value = getSetting(guildId, KEYS.STEAL_FORMAT, null);
   if (typeof value === 'string' && value.trim().length && value.trim().length <= 80) return value.trim();
@@ -228,6 +317,23 @@ module.exports = {
   setWelcomeChannelId,
   getWelcomeMessage,
   setWelcomeMessage,
+  // v2.0
+  getLeaveChannelId,
+  setLeaveChannelId,
+  getLeaveMessage,
+  setLeaveMessage,
+  getAutoRoleIds,
+  setAutoRoleIds,
+  getSelfRoleIds,
+  setSelfRoleIds,
+  getVerifyRoleId,
+  setVerifyRoleId,
+  getVerifyRemoveRoleId,
+  setVerifyRemoveRoleId,
+  getVerifyChannelId,
+  setVerifyChannelId,
+  getVerifyMessageId,
+  setVerifyMessageId,
   isTrapEnabled,
   setTrapEnabled,
   getTrapSpamChannelId,

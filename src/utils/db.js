@@ -56,6 +56,9 @@ function createMemoryStore() {
   const pollVotes = new Map(); // `${pollId}:${userId}` -> row
   const reminders = new Map(); // id -> row
   let reminderSeq = 0;
+  // v2.0: partnerships between the bot owner's server and partner servers.
+  const partners = new Map(); // id -> row
+  let partnerSeq = 0;
 
   const pair = (guildId, value) => `${guildId}:${value}`;
 
@@ -399,6 +402,51 @@ function createMemoryStore() {
       return true;
     },
 
+    // ------------------------------------------------ v2.0 partnerships
+    createPartner(ownerGuildId, entry = {}) {
+      partnerSeq += 1;
+      const id = Number(entry.id) || partnerSeq;
+      const row = {
+        id,
+        owner_guild_id: ownerGuildId,
+        partner_guild_id: String(entry.partnerGuildId || ''),
+        partner_name: String(entry.partnerName || 'Partner Server').slice(0, 100),
+        invite_url: entry.inviteUrl ? String(entry.inviteUrl).slice(0, 200) : null,
+        channel_id: entry.channelId ? String(entry.channelId) : null,
+        message_id: entry.messageId ? String(entry.messageId) : null,
+        status: String(entry.status || 'active'),
+        created_at: Number(entry.createdAt) || Date.now(),
+        ended_at: entry.endedAt ? Number(entry.endedAt) : null,
+        created_by: entry.createdBy ? String(entry.createdBy) : null,
+      };
+      partners.set(id, row);
+      return row;
+    },
+    getPartner(id) {
+      return partners.get(Number(id)) || null;
+    },
+    findPartner(ownerGuildId, partnerGuildId) {
+      return (
+        [...partners.values()].find(
+          row => row.owner_guild_id === ownerGuildId && row.partner_guild_id === String(partnerGuildId) && row.status === 'active',
+        ) || null
+      );
+    },
+    updatePartner(id, patch = {}) {
+      const row = partners.get(Number(id));
+      if (!row) return null;
+      Object.assign(row, patch);
+      return row;
+    },
+    listPartners(ownerGuildId, status = null) {
+      return [...partners.values()]
+        .filter(row => row.owner_guild_id === ownerGuildId && (!status || row.status === status))
+        .sort((a, b) => b.created_at - a.created_at);
+    },
+    removePartner(id) {
+      return partners.delete(Number(id));
+    },
+
     close() {},
   };
 }
@@ -555,6 +603,22 @@ class SqliteStore {
         sent_at INTEGER
       );
       CREATE INDEX IF NOT EXISTS idx_reminders_due ON reminders (status, remind_at);
+
+      CREATE TABLE IF NOT EXISTS partners (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        owner_guild_id TEXT NOT NULL,
+        partner_guild_id TEXT NOT NULL,
+        partner_name TEXT NOT NULL,
+        invite_url TEXT,
+        channel_id TEXT,
+        message_id TEXT,
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at INTEGER NOT NULL,
+        ended_at INTEGER,
+        created_by TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_partners_owner ON partners (owner_guild_id, status);
+      CREATE INDEX IF NOT EXISTS idx_partners_partner ON partners (partner_guild_id, status);
     `);
   }
 
@@ -1132,6 +1196,94 @@ class SqliteStore {
     return info.changes > 0;
   }
 
+  // --------------------------------------------------- v2.0 partnerships
+
+  _partnerRow(row) {
+    if (!row) return null;
+    return {
+      id: Number(row.id),
+      owner_guild_id: row.owner_guild_id,
+      partner_guild_id: row.partner_guild_id,
+      partner_name: row.partner_name,
+      invite_url: row.invite_url || null,
+      channel_id: row.channel_id || null,
+      message_id: row.message_id || null,
+      status: row.status || 'active',
+      created_at: Number(row.created_at) || 0,
+      ended_at: row.ended_at ? Number(row.ended_at) : null,
+      created_by: row.created_by || null,
+    };
+  }
+
+  createPartner(ownerGuildId, entry = {}) {
+    const info = this.db
+      .prepare(
+        `INSERT INTO partners (owner_guild_id, partner_guild_id, partner_name, invite_url, channel_id, message_id, status, created_at, ended_at, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        ownerGuildId,
+        String(entry.partnerGuildId || ''),
+        String(entry.partnerName || 'Partner Server').slice(0, 100),
+        entry.inviteUrl ? String(entry.inviteUrl).slice(0, 200) : null,
+        entry.channelId ? String(entry.channelId) : null,
+        entry.messageId ? String(entry.messageId) : null,
+        String(entry.status || 'active'),
+        Number(entry.createdAt) || Date.now(),
+        entry.endedAt ? Number(entry.endedAt) : null,
+        entry.createdBy ? String(entry.createdBy) : null,
+      );
+    return this.getPartner(Number(info.lastInsertRowid));
+  }
+
+  getPartner(id) {
+    return this._partnerRow(this.db.prepare('SELECT * FROM partners WHERE id = ?').get(Number(id)));
+  }
+
+  findPartner(ownerGuildId, partnerGuildId) {
+    return this._partnerRow(
+      this.db
+        .prepare("SELECT * FROM partners WHERE owner_guild_id = ? AND partner_guild_id = ? AND status = 'active'")
+        .get(ownerGuildId, String(partnerGuildId)),
+    );
+  }
+
+  updatePartner(id, patch = {}) {
+    const current = this.getPartner(id);
+    if (!current) return null;
+    const next = { ...current, ...patch };
+    this.db
+      .prepare(
+        `UPDATE partners SET partner_guild_id = ?, partner_name = ?, invite_url = ?, channel_id = ?, message_id = ?,
+           status = ?, ended_at = ?, created_by = ?
+         WHERE id = ?`,
+      )
+      .run(
+        String(next.partner_guild_id || ''),
+        String(next.partner_name || 'Partner Server').slice(0, 100),
+        next.invite_url ? String(next.invite_url).slice(0, 200) : null,
+        next.channel_id ? String(next.channel_id) : null,
+        next.message_id ? String(next.message_id) : null,
+        String(next.status || 'active'),
+        next.ended_at ? Number(next.ended_at) : null,
+        next.created_by ? String(next.created_by) : null,
+        Number(id),
+      );
+    return this.getPartner(id);
+  }
+
+  listPartners(ownerGuildId, status = null) {
+    const rows = status
+      ? this.db.prepare('SELECT * FROM partners WHERE owner_guild_id = ? AND status = ? ORDER BY id DESC').all(ownerGuildId, status)
+      : this.db.prepare('SELECT * FROM partners WHERE owner_guild_id = ? ORDER BY id DESC').all(ownerGuildId);
+    return rows.map(row => this._partnerRow(row));
+  }
+
+  removePartner(id) {
+    const info = this.db.prepare('DELETE FROM partners WHERE id = ?').run(Number(id));
+    return info.changes > 0;
+  }
+
   close() {
     try {
       this.db.pragma('wal_checkpoint(TRUNCATE)');
@@ -1439,6 +1591,32 @@ function cancelReminder(guildId, userId, id) {
   return safeDb(db => db.cancelReminder(guildId, userId, id), false);
 }
 
+// ------------------------------------------------ v2.0 partnership wrappers
+
+function createPartner(ownerGuildId, entry) {
+  return safeDb(db => db.createPartner(ownerGuildId, entry), null);
+}
+
+function getPartner(id) {
+  return safeDb(db => db.getPartner(id), null);
+}
+
+function findPartner(ownerGuildId, partnerGuildId) {
+  return safeDb(db => db.findPartner(ownerGuildId, partnerGuildId), null);
+}
+
+function updatePartner(id, patch) {
+  return safeDb(db => db.updatePartner(id, patch), null);
+}
+
+function listPartners(ownerGuildId, status = null) {
+  return safeDb(db => db.listPartners(ownerGuildId, status), []);
+}
+
+function removePartner(id) {
+  return safeDb(db => db.removePartner(id), false);
+}
+
 module.exports = {
   initDatabase,
   getDatabase,
@@ -1500,4 +1678,11 @@ module.exports = {
   listReminders,
   listAllPendingReminders,
   cancelReminder,
+  // v2.0
+  createPartner,
+  getPartner,
+  findPartner,
+  updatePartner,
+  listPartners,
+  removePartner,
 };

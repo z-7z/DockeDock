@@ -3,6 +3,7 @@
 const { handleMemberAdd } = require('../systems/antiraid');
 const { isTempBanned } = require('../systems/traps');
 const { sendWelcomeMessage } = require('../systems/welcome');
+const { applyAutoRoles } = require('../systems/autorole');
 const { createLogger } = require('../utils/logger');
 
 const log = createLogger('GuildMemberAdd');
@@ -34,6 +35,11 @@ module.exports = {
         await sendWelcomeMessage(member);
       } catch (error) {
         log.debug('Welcome message failed', error);
+      }
+      try {
+        await applyAutoRoles(member);
+      } catch (error) {
+        log.debug('Autorole assignment failed', error);
       }
     }
     await handleMemberAdd(member);
