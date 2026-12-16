@@ -517,7 +517,7 @@ async function main() {
       'roleinfo', 'channelinfo', 'banner',
       'antiraid', 'call', 'kill', 'setlogs', 'help', 'protect', 'trustinvite', 'traps',
       '8ball', 'coinflip', 'dice', 'compliment',
-      'say', 'giveaway', 'pull', 'remind', 'snipe', 'welcome', 'leave', 'partner', 'roles', 'verify', 'autorole',
+      'say', 'giveaway', 'pull', 'remind', 'snipe', 'welcome', 'leave', 'partner', 'roles', 'verify', 'autorole', 'monit',
     ];
     for (const name of expected) {
       assert.ok(loaded.has(name), `missing command ${name}`);
@@ -576,7 +576,7 @@ async function main() {
     const json = ui.card({ type: 'info', title: 'Docke Help', body: 'Body', timestamp: true }).toJSON();
     const text = JSON.stringify(json);
     assert.ok(text.includes('DockeDock System'), 'footer brand missing');
-    assert.ok(text.includes('Docke v2.0'), 'version label missing from footer');
+    assert.ok(text.includes('Docke v2.1'), 'version label missing from footer');
     const titleNode = json.components[0];
     const title = titleNode.content || titleNode.components?.[0]?.content || '';
     assert.ok(title.startsWith('## '), 'title must be a heading');
@@ -625,7 +625,7 @@ async function main() {
     assert.strictEqual(json.components[1].spacing, 2, 'the header divider must use Large spacing');
     const check = ui.validateCard(json);
     assert.ok(check.componentsOk && check.textOk);
-    assert.ok(JSON.stringify(json).includes('Docke v2.0'));
+    assert.ok(JSON.stringify(json).includes('Docke v2.1'));
   });
 
   await test('v1.2 subtitle option renders a small header line under the title', async () => {
@@ -2892,7 +2892,7 @@ async function main() {
     assert.ok(helpText.includes('`.delwarns`') || helpText.includes('delwarns'), 'aliases must be listed for commands that have them');
     const botinfoText = await runCommand('botinfo');
     assert.ok(botinfoText.includes('Version'), 'botinfo must show the version');
-    assert.ok(botinfoText.includes('Docke v2.0'), 'botinfo must show the current version label');
+    assert.ok(botinfoText.includes('Docke v2.1'), 'botinfo must show the current version label');
     assert.ok(botinfoText.includes('Memory'), 'botinfo must show memory usage');
     assert.ok(botinfoText.includes('Icons'), 'botinfo must show the icon count');
     assert.ok(botinfoText.includes('Database'), 'botinfo must show the database state');
@@ -3804,6 +3804,114 @@ async function main() {
     assert.deepStrictEqual(new Set(result.applied), new Set([auto.id, unverified.id]));
     assert.ok(memberRoles.has(auto.id) && memberRoles.has(unverified.id));
     assert.deepStrictEqual(await applyAutoRoles({ ...member, user: { ...member.user, bot: true } }), { applied: [], skipped: [], errors: [] });
+  });
+
+  await test('v2.1: monitor stores protected roles and strips them on watched high-risk audit actions', async () => {
+    const { AuditLogEvent, PermissionFlagsBits } = require('discord.js');
+    const settings = require('../src/systems/settings');
+    const monitor = require('../src/systems/monitor');
+    const strong = {
+      id: '600000000000000060', name: 'Trusted Admin', position: 2, managed: false,
+      permissions: { has: flag => flag === PermissionFlagsBits.ManageChannels || flag === PermissionFlagsBits.ManageRoles },
+      comparePositionTo(other) { return this.position - other.position; },
+    };
+    const basic = {
+      id: '600000000000000061', name: 'Community', position: 1, managed: false,
+      permissions: { has: () => false },
+      comparePositionTo(other) { return this.position - other.position; },
+    };
+    const top = { id: 'bot-top', position: 20, comparePositionTo(other) { return this.position - other.position; } };
+    const roles = new Map([[strong.id, strong], [basic.id, basic]]);
+    const memberRoles = new Map([[strong.id, strong], [basic.id, basic]]);
+    const ownerAlerts = [];
+    const ownerUser = { send: async payload => ownerAlerts.push(payload) };
+    const guild = {
+      id: 'g-v21-monitor', name: 'Secure Guild', ownerId: '600000000000000062',
+      roles: { cache: roles },
+      members: {
+        cache: new Map(),
+        me: { id: 'bot1', permissions: { has: flag => flag === PermissionFlagsBits.ManageRoles || flag === PermissionFlagsBits.ViewAuditLog, toArray: () => [] }, roles: { highest: top } },
+      },
+      client: { users: { fetch: async id => id === '600000000000000062' ? ownerUser : null } },
+    };
+    const member = {
+      id: '600000000000000063', guild,
+      user: { id: '600000000000000063', username: 'Watched', bot: false },
+      roles: {
+        cache: memberRoles,
+        remove: async (id) => memberRoles.delete(id),
+      },
+    };
+    guild.members.cache.set(member.id, member);
+    const registered = await monitor.registerMonitoredMember(guild, member);
+    assert.deepStrictEqual(registered.record.guardedRoleIds, [strong.id]);
+    assert.strictEqual(settings.getMonitoredMembers(guild.id).length, 1);
+    const entry = {
+      id: 'audit-monitor-1', action: AuditLogEvent.ChannelDelete,
+      executorId: member.id, targetId: '600000000000000064',
+      createdTimestamp: Date.now(), reason: 'test event',
+    };
+    assert.strictEqual(await monitor.onAuditLogEntryCreate(entry, guild), true);
+    assert.ok(!memberRoles.has(strong.id), 'the monitored member loses the guarded high-impact role');
+    assert.ok(memberRoles.has(basic.id), 'ordinary community roles remain untouched');
+    assert.strictEqual(ownerAlerts.length, 1, 'the owner receives a direct-message alert');
+    assert.ok(JSON.stringify(ownerAlerts[0]).includes('Deleted a channel'));
+    const alertPosts = [];
+    const alertChannel = {
+      id: '600000000000000065', type: 0,
+      isTextBased: () => true, isThread: () => false,
+      permissionsFor: () => ({ has: () => true }),
+      send: async payload => { alertPosts.push(payload); },
+    };
+    guild.channels = { cache: new Map([[alertChannel.id, alertChannel]]) };
+    settings.setMonitorAlertChannelId(guild.id, alertChannel.id);
+    const secondEntry = { ...entry, id: 'audit-monitor-2', action: AuditLogEvent.BotAdd, createdTimestamp: Date.now() };
+    assert.strictEqual(await monitor.onAuditLogEntryCreate(secondEntry, guild), true);
+    assert.strictEqual(alertPosts.length, 1, 'configured alert channel receives a public alert');
+    assert.deepStrictEqual(alertPosts[0].allowedMentions.users, [guild.ownerId], 'only the owner is pinged');
+    assert.strictEqual(ownerAlerts.length, 2, 'the owner also receives a DM');
+    assert.strictEqual(await monitor.onAuditLogEntryCreate(entry, guild), false, 'duplicate audit entries are ignored');
+  });
+
+  await test('v2.1: monitor strips a newly assigned privileged role from a watched member', async () => {
+    const { AuditLogEvent, PermissionFlagsBits } = require('discord.js');
+    const settings = require('../src/systems/settings');
+    const monitor = require('../src/systems/monitor');
+    const risky = {
+      id: '600000000000000070', name: 'Admin', position: 2, managed: false,
+      permissions: { has: flag => flag === PermissionFlagsBits.Administrator },
+      comparePositionTo(other) { return this.position - other.position; },
+    };
+    const top = { id: 'bot-top', position: 10, comparePositionTo(other) { return this.position - other.position; } };
+    const roleCache = new Map([[risky.id, risky]]);
+    const roleSet = new Map();
+    const member = {
+      id: '600000000000000071',
+      user: { id: '600000000000000071', username: 'Watched', bot: false },
+      roles: { cache: roleSet, remove: async id => roleSet.delete(id) },
+    };
+    const ownerAlerts = [];
+    const guild = {
+      id: 'g-v21-monitor-role', name: 'Guarded Guild', ownerId: '600000000000000072', roles: { cache: roleCache },
+      members: {
+        cache: new Map([[member.id, member]]),
+        me: { id: 'bot1', permissions: { has: flag => flag === PermissionFlagsBits.ManageRoles || flag === PermissionFlagsBits.ViewAuditLog, toArray: () => [] }, roles: { highest: top } },
+      },
+      client: { users: { fetch: async () => ({ send: async payload => ownerAlerts.push(payload) }) } },
+    };
+    member.guild = guild;
+    settings.setMonitoredMembers(guild.id, [{ memberId: member.id, username: 'Watched', monitoredAt: Date.now() - 1000, guardedRoleIds: [] }]);
+    roleSet.set(risky.id, risky);
+    const entry = {
+      id: 'audit-monitor-role-1', action: AuditLogEvent.MemberRoleUpdate,
+      executorId: '600000000000000073', targetId: member.id,
+      createdTimestamp: Date.now(),
+      changes: [{ key: '$add', new: [{ id: risky.id, name: risky.name }] }],
+    };
+    assert.strictEqual(await monitor.onAuditLogEntryCreate(entry, guild), true);
+    assert.ok(!roleSet.has(risky.id), 'new dangerous role is removed from the watched member');
+    assert.strictEqual(ownerAlerts.length, 1);
+    assert.ok(JSON.stringify(ownerAlerts[0]).includes('high-risk role was assigned'));
   });
 
   // ------------------------------------------------------------- done

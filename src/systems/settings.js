@@ -37,6 +37,8 @@ const KEYS = {
   VERIFY_REMOVE_ROLE: 'verify_remove_role_id',
   VERIFY_CHANNEL: 'verify_channel_id',
   VERIFY_MESSAGE: 'verify_message_id',
+  MONITORED_MEMBERS: 'monitored_member_guards',
+  MONITOR_ALERT_CHANNEL: 'monitor_alert_channel_id',
 };
 
 function getSetting(guildId, key, fallback = null) {
@@ -280,6 +282,45 @@ function setVerifyMessageId(guildId, messageId) {
   return setSetting(guildId, KEYS.VERIFY_MESSAGE, messageId || null);
 }
 
+// v2.1 monitor guard records are stored as bounded JSON in the per-guild settings table.
+function getMonitoredMembers(guildId) {
+  const rows = getSetting(guildId, KEYS.MONITORED_MEMBERS, []);
+  if (!Array.isArray(rows)) return [];
+  return rows
+    .filter(row => row && typeof row === 'object' && /^\d{15,25}$/.test(String(row.memberId || '')))
+    .slice(0, 100)
+    .map(row => ({
+      memberId: String(row.memberId),
+      username: typeof row.username === 'string' ? row.username.slice(0, 80) : 'Unknown member',
+      monitoredAt: Number.isFinite(Number(row.monitoredAt)) ? Number(row.monitoredAt) : 0,
+      guardedRoleIds: Array.isArray(row.guardedRoleIds)
+        ? [...new Set(row.guardedRoleIds.map(String).filter(id => /^\d{15,25}$/.test(id)))].slice(0, 25)
+        : [],
+    }));
+}
+
+function setMonitoredMembers(guildId, records) {
+  const clean = (Array.isArray(records) ? records : [])
+    .filter(row => row && /^\d{15,25}$/.test(String(row.memberId || '')))
+    .slice(0, 100)
+    .map(row => ({
+      memberId: String(row.memberId),
+      username: String(row.username || 'Unknown member').slice(0, 80),
+      monitoredAt: Number.isFinite(Number(row.monitoredAt)) ? Number(row.monitoredAt) : Date.now(),
+      guardedRoleIds: [...new Set((Array.isArray(row.guardedRoleIds) ? row.guardedRoleIds : []).map(String).filter(id => /^\d{15,25}$/.test(id)))].slice(0, 25),
+    }));
+  return setSetting(guildId, KEYS.MONITORED_MEMBERS, clean);
+}
+
+function getMonitorAlertChannelId(guildId) {
+  const value = getSetting(guildId, KEYS.MONITOR_ALERT_CHANNEL, null);
+  return typeof value === 'string' && /^\d{15,25}$/.test(value) ? value : null;
+}
+
+function setMonitorAlertChannelId(guildId, channelId) {
+  return setSetting(guildId, KEYS.MONITOR_ALERT_CHANNEL, channelId || null);
+}
+
 function getStealFormat(guildId) {
   const value = getSetting(guildId, KEYS.STEAL_FORMAT, null);
   if (typeof value === 'string' && value.trim().length && value.trim().length <= 80) return value.trim();
@@ -334,6 +375,10 @@ module.exports = {
   setVerifyChannelId,
   getVerifyMessageId,
   setVerifyMessageId,
+  getMonitoredMembers,
+  setMonitoredMembers,
+  getMonitorAlertChannelId,
+  setMonitorAlertChannelId,
   isTrapEnabled,
   setTrapEnabled,
   getTrapSpamChannelId,
