@@ -3,6 +3,7 @@
 const { PermissionFlagsBits } = require('discord.js');
 const { extractUserTarget, extractRoleTarget, extractChannelTarget } = require('../../utils/parse');
 const { UserError } = require('../../utils/errors');
+const config = require('../../config');
 const { card, escapeText } = require('../../utils/ui');
 const { resolveMember, resolveRole, resolveChannel } = require('../../utils/discord');
 const { logEvent, kvBlock, userLine } = require('../../systems/modlog');
@@ -24,15 +25,17 @@ module.exports = {
   name: 'monit',
   aliases: ['monitor', 'securitywatch'],
   category: 'Server Management',
-  description: 'Server owner only. Watch a member’s high-impact audit-log actions, alert the owner, and remove guarded roles when possible.',
+  description: 'Server owner or configured bot owner only. Watch a member’s high-impact audit-log actions, alert the owner, and remove guarded roles when possible.',
   usage: '.monit @member [@role] | list | remove @member | channel #channel | channel off | off',
-  permissions: ['ManageGuild'],
+  permissions: [],
   botPermissions: ['ViewAuditLog', 'ManageRoles'],
   cooldown: 3,
   async execute(ctx) {
     const { guild, member } = ctx;
-    if (!guild || !member || member.id !== guild.ownerId) {
-      throw new UserError('Only the **server owner** can configure `.monit`.');
+    const isServerOwner = Boolean(guild && member && member.id === guild.ownerId);
+    const isConfiguredBotOwner = Boolean(config.ownerId && member?.id === config.ownerId);
+    if (!guild || !member || (!isServerOwner && !isConfiguredBotOwner)) {
+      throw new UserError('Only the **server owner** or the bot owner configured in `OWNER_ID` can use `.monit`.');
     }
     const raw = String(ctx.rawArgs || '').trim();
     const firstToken = raw.split(/\s+/, 1)[0]?.toLowerCase() || '';

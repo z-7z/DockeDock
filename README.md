@@ -113,11 +113,11 @@ Aliases: `.poll`, `.vote`. One vote per member (picking another option replaces 
 | `.partner add <guild id \| invite> [room]` | **Bot owner only.** Create a partnership room in a server the bot is already in and post an `@here` card linking the open-source GitHub repository. Does not invite people to the owner's locked server. |
 | `.partner list [all]` / `.partner refresh <id>` / `.partner remove <id>` | Manage partnerships; ending one asks for confirmation and removes its partnership room. **Bot owner only.** |
 | `.partner text [message \| reset]` / `.partner panel [#channel]` | Customize the partnership card or post the owner's control panel. **Bot owner only.** |
-| `.monit @member [@role]` | **Server owner only.** Monitor high-impact audit-log actions, ping the owner and remove guarded/high-risk roles when possible. An optional role is also guarded. |
+| `.monit @member [@role]` | **Server owner or configured bot owner (`OWNER_ID`).** Monitor high-impact audit-log actions, ping the owner and remove guarded/high-risk roles when possible. An optional role is also guarded. |
 | `.monit list` / `.monit remove @member` / `.monit off` | View or manage the monitored-member watchlist. |
 | `.monit channel #channel` / `.monit channel off` | Configure a private alert channel that pings the server owner; owner DMs are also attempted. |
 
-`.monit` requires the bot to have **View Audit Log** and **Manage Roles**. It watches bot additions, bans, kicks, channel/role changes, permission overrides, webhooks, integrations, AutoMod, invite changes and bulk deletions. Only the server owner can configure it.
+`.monit` requires the bot to have **View Audit Log** and **Manage Roles**. It watches bot additions, bans, kicks, channel/role changes, permission overrides, webhooks, integrations, AutoMod, invite changes and bulk deletions. The server owner or the bot owner configured in `OWNER_ID` can configure it.
 
 ## `.say` — owner messages
 
@@ -273,10 +273,10 @@ Runs offline checks for parsing, Components V2 limits, the unified card accent c
 
 ### v2.1 changes
 
-- **`.monit @member [@role]`**: the server owner can monitor a human member's high-impact audit-log actions. It covers bot additions, bans/kicks, channel and role changes/deletions, permission overrides, webhooks, integrations, AutoMod, invites, message deletions, scheduled events and more.
+- **`.monit @member [@role]`**: the server owner or bot owner configured in `OWNER_ID` can monitor a human member's high-impact audit-log actions. It covers bot additions, bans/kicks, channel and role changes/deletions, permission overrides, webhooks, integrations, AutoMod, invites, message deletions, scheduled events and more.
 - **Automatic containment**: on a monitored action, Docke attempts to remove the member's guarded and currently held high-risk roles, subject to **Manage Roles** and role hierarchy. If another moderator assigns a privileged role to a watched member, that role is removed and the owner is alerted.
 - **Owner alerts**: alerts are sent by DM; `.monit channel #channel` additionally pings the server owner there, and `.monit channel off` returns to DM-only alerts.
-- **Watchlist controls**: `.monit list`, `.monit remove @member` and `.monit off`. Watch settings persist across restarts; only the server owner can configure them.
+- **Watchlist controls**: `.monit list`, `.monit remove @member` and `.monit off`. Watch settings persist across restarts; the server owner or configured bot owner can configure them.
 - **Version label**: `Docke v2.1` in card footers and `.botinfo`.
 
 **Docke v2.0** — released on GitHub as the `v2.0` tag/release: partnership, role self-service, verification and join/leave automation.
