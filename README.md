@@ -4,8 +4,8 @@ DockeDock is a prefix-command Discord system bot for a Deobfuscation community: 
 
 - **Prefix commands only**: default prefix `.` (configurable with `PREFIX`).
 - **Components V2 only**: every bot response is a V2 container with text displays, buttons and select menus. No classic embeds, no content messages.
-- **Branding**: every card uses one fixed Docke yellow accent `#FFD427` — no per-type colors, so the look stays consistent across the bot. The single custom Docke emoji appears only at the start of card titles, exactly once, and is omitted automatically if no emoji is available. **Titles never contain any other emoji** — the 3D Fluency icons are shown inside the description instead (each card type gets a default icon: `safe` for success, `deny` for error, `shield` for warning, `info` for info, and the thinking card shows a clock). Titles are verb-first: `Docke Warned Member`, `Docke Banned Member`, `Docke Locked Channel`, `Docke Sent Message`. Footer: `DockeDock System • Docke v1.9`.
-- **3D Fluency icons**: the bot ships **12 icons** in `assets/icons/` (from the icons8 *3D Fluency* style): `shield` (protection / banned members), `deny` (blocked / failed bans), `trash` (deleted messages), `stats` (reports), `safe` (clean / success), `megaphone` (announcements / `.say`), `crown` (server owner), `gear` (settings), `info` (information / help), `fun` (fun commands), `clock` (time / latency) and `user` (members). On startup they are uploaded as **application emojis** named `DockeShield`, `DockeDeny`, `DockeTrash`, `DockeStats`, `DockeSafe`, `DockeMegaphone`, `DockeCrown`, `DockeGear`, `DockeInfo`, `DockeFun`, `DockeClock` and `DockeUser` (reusing existing ones, with a guild upload fallback) and used inside card **descriptions** (never in titles). If an icon is unavailable it is simply omitted.
+- **Branding**: every card uses one fixed Docke yellow accent `#FFD427` — no per-type colors, so the look stays consistent across the bot. The single custom Docke emoji appears only at the start of card titles, exactly once, and is omitted automatically if no emoji is available. **Titles never contain any other emoji** — the 3D Fluency icons are shown inside the description instead (each card type gets a default icon: `safe` for success, `deny` for error, `shield` for warning, `info` for info, and the thinking card shows a clock). Titles are verb-first: `Docke Warned Member`, `Docke Banned Member`, `Docke Locked Channel`, `Docke Sent Message`. Footer: `DockeDock System • Docke v2.0`.
+- **3D Fluency icons**: the bot ships **15 icons** in `assets/icons/` (from the icons8 *3D Fluency* style): `shield` (protection / banned members), `deny` (blocked / failed bans), `trash` (deleted messages), `stats` (reports), `safe` (clean / success), `megaphone` (announcements / `.say`), `crown` (server owner), `gear` (settings), `info` (information / help), `fun` (fun commands), `clock` (time / latency), `user` (members), `warning` (warnings), `lock` (channel locks) and `mute` (timeouts). On startup they are uploaded as **application emojis** named `DockeShield`, `DockeDeny`, `DockeTrash`, `DockeStats`, `DockeSafe`, `DockeMegaphone`, `DockeCrown`, `DockeGear`, `DockeInfo`, `DockeFun`, `DockeClock`, `DockeUser`, `DockeWarning`, `DockeLock` and `DockeMute` (reusing existing ones, with a guild upload fallback) and used inside card **descriptions** (never in titles). If an icon is unavailable it is simply omitted.
 - **Buttons**: every interactive button is **grey** (`ButtonStyle.Secondary`) — blue, green and red styles are ignored so the whole bot looks uniform. Link buttons keep the link style.
 - **Automatic Docke emoji**: on startup the bot looks for a `Docke` emoji. If none exists it uploads `assets/docke-emoji.png` as an **application emoji** (available in every server the bot is in). If application emojis are unavailable it uploads it into each server where it has **Manage Expressions** (including servers it joins later). No manual emoji upload is needed.
 - **Presence**: the bot status rotates through three short texts — **`Docke On Duty • Keeping Your Server Safe`**, **`Docke Guarding <N> Servers`** and **`Official Server: dsc.gg/dockedock`**. Thinking feedback is never written to the bot status (it would flicker with many servers/commands and hit Discord's presence rate limit).
@@ -43,6 +43,13 @@ DockeDock is a prefix-command Discord system bot for a Deobfuscation community: 
 | `.role @user @role [reason]` | Add a role with hierarchy and escalation protection. |
 | `.unrole @user @role [reason]` | Remove a role with hierarchy protection. |
 | `.mange-r @user` | Interactive Components V2 role manager panel for a member. |
+| `.roles add @role` / `.roles remove @role` | Configure roles members may self-assign from a grey-button menu. |
+| `.roles list` / `.roles reset` / `.roles panel [#channel]` | Review, clear or post the self-role menu (up to 25 roles). |
+| `.verify setup @verified-role [@unverified-role]` | Configure the Verify button; it grants the verified role and removes the optional unverified role. |
+| `.verify remove @unverified-role` / `.verify remove off` | Set or clear the role removed after verification. |
+| `.verify panel [#channel]` / `.verify status` / `.verify off` | Post, review or disable the verification panel. |
+| `.autorole add @role` / `.autorole remove @role` | Configure roles assigned to new human members. |
+| `.autorole list` / `.autorole reset` | Review or clear join autoroles. When verification is enabled, new members also receive its configured unverified role. |
 
 ### Protection
 
@@ -101,7 +108,11 @@ Aliases: `.poll`, `.vote`. One vote per member (picking another option replaces 
 | `.protect <list|add|remove> <type> <resource>` | Protect channels, roles, emojis and stickers from `.kill`. |
 | `.kill` | Controlled cleanup flow with select menus, previews and typed confirmation. |
 | `.say [#channel]` | **Administrator only.** Speak on behalf of the server owner: opens a Docke Say panel with a **channel picker** (text/announcement channels), the **Write Owner Message** button opens a two-textbox modal (**Title** + **Description**) and the submitted card is posted in the picked channel with the owner's name (no picture) and a megaphone/crown icon. |
-| `.welcome [#channel] <message>` | Set the welcome channel and message posted when a member joins (placeholders `{user}`, `{name}`, `{server}`, `{count}`). `.welcome status`, `.welcome test`, `.welcome off`. **Manage Server**. |
+| `.welcome [#channel] <message>` | Set the welcome channel and message posted when a human member joins (placeholders `{user}`, `{name}`, `{server}`, `{count}`; includes the member avatar). `.welcome status`, `.welcome test`, `.welcome off`. **Manage Server**. |
+| `.leave [#channel] <message>` | Set a leave channel/message with the same placeholders; leave messages never ping the departed member. `.leave status`, `.leave test`, `.leave off`. **Manage Server**. |
+| `.partner add <guild id \| invite> [room]` | **Bot owner only.** Create a partnership room in a server the bot is already in and post an `@here` card linking the open-source GitHub repository. Does not invite people to the owner's locked server. |
+| `.partner list [all]` / `.partner refresh <id>` / `.partner remove <id>` | Manage partnerships; ending one asks for confirmation and removes its partnership room. **Bot owner only.** |
+| `.partner text [message \| reset]` / `.partner panel [#channel]` | Customize the partnership card or post the owner's control panel. **Bot owner only.** |
 
 ## `.say` — owner messages
 
@@ -181,7 +192,7 @@ Set these in Railway **Variables** (or a local `.env` copied from `.env.example`
 | --- | --- | --- |
 | `DISCORD_TOKEN` | Yes | Bot token from the Developer Portal. |
 | `PREFIX` | No | Command prefix. Default `.`. |
-| `OWNER_ID` | No | Your Discord user ID; bypasses command cooldowns. |
+| `OWNER_ID` | No | Your Discord user ID; bypasses command cooldowns and owns the `.partner` controls. |
 | `SIGHTENGINE_API_USER` | No | Sightengine API user from https://dashboard.sightengine.com/api-credentials. Empty disables image moderation. |
 | `SIGHTENGINE_API_SECRET` | No | Sightengine API secret. Required together with `SIGHTENGINE_API_USER`. |
 | `SIGHTENGINE_MODEL` | No | Sightengine model. Default `nudity-2.1`. |
@@ -235,7 +246,7 @@ Sightengine free accounts include a monthly operation quota; check the plan on t
 
 ## Persistence
 
-SQLite tables: `settings` (per-guild configuration), `warnings`, `trusted_bots`, `trusted_invites`, `protected_resources`, `trap_stats` / `trap_log`, and since v1.9 `giveaways`, `giveaway_entries`, `polls`, `poll_votes` and `reminders`. If SQLite cannot be opened (for example a read-only filesystem without `/data`), the bot falls back to an in-memory store and logs a warning so it still runs.
+SQLite tables: `settings` (per-guild configuration), `warnings`, `trusted_bots`, `trusted_invites`, `protected_resources`, `trap_stats` / `trap_log`, and since v1.9 `giveaways`, `giveaway_entries`, `polls`, `poll_votes` and `reminders`, plus v2.0 `partners`. If SQLite cannot be opened (for example a read-only filesystem without `/data`), the bot falls back to an in-memory store and logs a warning so it still runs.
 
 ## Emoji and branding
 
@@ -249,9 +260,21 @@ SQLite tables: `settings` (per-guild configuration), `warnings`, `trusted_bots`,
 npm test
 ```
 
-Runs offline checks for parsing, Components V2 limits, the unified card accent color, title emoji behavior (Docke emoji only, icons in descriptions), the automatic application/guild emoji upload, the 3D Fluency icon set (12 assets, upload/reuse, icon-less fallback, usage across commands), the grey-button rule, the official-link placement, the Trap Room stats card and ban log, the failed-ban `Docke Failed` fallback, the `.say` modal/command/owner card (no picture, no link), presence rotation and the in-card thinking flow, invite validation, SQLite persistence (including `trap_stats` / `trap_log`), NSFW thresholds and URL safety, cleanup protection and deletion logic, command loading, role hierarchy rules, the dropdown-driven panels, the interaction acknowledgement / router safety net, and the v1.9 features (giveaway/poll/reminder storage round-trips, giveaway card and entry toggle, winner drawing and expiry watcher, poll parsing/card/votes, reminder delivery, snipe buffer, welcome placeholders and the `.say` channel picker).
+Runs offline checks for parsing, Components V2 limits, the unified card accent color, title emoji behavior (Docke emoji only, icons in descriptions), the automatic application/guild emoji upload, the 3D Fluency icon set (15 assets, upload/reuse, icon-less fallback, usage across commands), the grey-button rule, the official-link placement, the Trap Room stats card and ban log, the failed-ban `Docke Failed` fallback, the `.say` modal/command/owner card (no picture, no link), presence rotation and the in-card thinking flow, invite validation, SQLite persistence (including `trap_stats` / `trap_log`), NSFW thresholds and URL safety, cleanup protection and deletion logic, command loading, role hierarchy rules, the dropdown-driven panels, the interaction acknowledgement / router safety net, the v1.9 giveaway/poll/reminder/snipe checks, and v2.0 partnership records and @here/GitHub card, welcome/leave posting, self-role toggles and hierarchy guards, verification role changes, autoroles and command smoke checks.
 
 ## Version
+
+**Docke v2.0** — partnership, role self-service, verification and join/leave automation.
+
+### v2.0 changes
+
+- **`.partner` (bot owner only)**: maintain partnerships in servers where the bot is present. The bot creates/reuses a `partnership` text room and posts an `@here` announcement with the DockeDock GitHub repository link; it never relies on inviting people to the owner's locked/incomplete Discord server. Supports adding by guild ID or invite, list/refresh/remove with confirmation, customized copy and an owner control panel.
+- **`.roles`**: configure up to 25 self-assignable roles and post a grey-button menu. Members toggle their own roles; every click rechecks role existence, bot hierarchy and role permission safety.
+- **`.verify`**: configure a verified role and optional unverified role, then post a one-click panel. Verification grants the configured role and removes the unverified role; roles with administrative or moderation permissions are rejected. Disabling verification removes the latest panel and clears its settings.
+- **`.autorole`**: configure roles granted to human members on join. If verification is enabled, the configured unverified role is assigned on join as well; administrative, moderation and server-management roles are refused for automatic assignment.
+- **`.leave` and welcome improvements**: configure and test leave messages with the same `{user}`, `{name}`, `{server}` and `{count}` placeholders; bots are skipped, leave messages do not ping, welcome cards no longer expose setup instructions and show the joining member's avatar.
+- **Storage and security**: partnership records persist in SQLite (with in-memory fallback); partner controls are restricted to `OWNER_ID`, and role-changing panels recheck permissions and hierarchy at click time.
+- **Version label**: `Docke v2.0` in card footers and `.botinfo`.
 
 **Docke v1.9** — released on GitHub as the `v1.9` tag/release.
 

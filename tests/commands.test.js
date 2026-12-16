@@ -10,6 +10,7 @@ const assert = require('node:assert');
 const path = require('node:path');
 
 process.env.DISCORD_TOKEN = process.env.DISCORD_TOKEN || 'test-token';
+process.env.OWNER_ID = 'owner1';
 process.env.DATABASE_PATH = path.join(__dirname, '.tmp', 'commands-test.sqlite');
 process.env.SIGHTENGINE_API_USER = '';
 process.env.SIGHTENGINE_API_SECRET = '';
@@ -299,6 +300,54 @@ async function main() {
     const unwarnCmd = commands.getCommand('unwarn');
     const bad = makeCtx(unwarnCmd, `<@${target.id}>`, guild);
     await assert.rejects(() => unwarnCmd.execute(bad), /warning ID/i);
+  });
+
+  await run('v2.0 role, verification, leave and partner commands render their status cards', async () => {
+    const guild = makeGuild({ id: 'g-v20-command' });
+    for (const name of ['roles', 'verify', 'autorole', 'leave', 'partner']) {
+      const cmd = commands.getCommand(name);
+      const ctx = makeCtx(cmd, '', guild);
+      await cmd.execute(ctx);
+      assert.ok(ctx.payloads.length, `${name} did not reply`);
+      assertValidCardPayload(ctx.payloads[0]);
+    }
+    const partner = commands.getCommand('partner');
+    const outsider = makeCtx(partner, '', guild, { member: { id: 'not-owner', user: { id: 'not-owner', username: 'outsider' } } });
+    await assert.rejects(() => partner.execute(outsider), /bot owner/i);
+  });
+
+  await run('v2.0 role and verification commands configure and post menus', async () => {
+    const guild = makeGuild({ id: 'g-v20-setup' });
+    const posted = [];
+    const channel = {
+      id: '500000000000000002', guild,
+      isTextBased: () => true,
+      isVoiceBased: () => false,
+      isThread: () => false,
+      permissionsFor: () => ({ has: () => true }),
+      send: async payload => { posted.push(payload); return { id: `posted-${posted.length}` }; },
+    };
+    guild.channels.cache.set(channel.id, channel);
+    guild.channels.fetch = async id => guild.channels.cache.get(id) || null;
+    for (const [name, args] of [
+      ['roles', 'add <@&500000000000000001>'],
+      ['roles', 'list'],
+      ['roles', 'panel #500000000000000002'],
+      ['verify', 'setup <@&500000000000000001>'],
+      ['verify', 'panel #500000000000000002'],
+      ['autorole', 'add <@&500000000000000001>'],
+      ['autorole', 'list'],
+      ['leave', '#500000000000000002 Hello {name}'],
+    ]) {
+      const cmd = commands.getCommand(name);
+      const ctx = makeCtx(cmd, args, guild, { channel });
+      await cmd.execute(ctx);
+      assert.ok(ctx.payloads.length, `${name} ${args} did not reply`);
+      assertValidCardPayload(ctx.payloads[0]);
+    }
+    assert.ok(posted.length >= 2, 'role and verification panels were posted');
+    assert.ok(JSON.stringify(posted[0]).includes('selfroles:toggle:'));
+    assert.ok(JSON.stringify(posted[1]).includes('verify:go:'));
   });
 
   await run('setlogs without args reports current configuration', async () => {

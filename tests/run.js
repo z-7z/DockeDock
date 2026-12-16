@@ -517,7 +517,7 @@ async function main() {
       'roleinfo', 'channelinfo', 'banner',
       'antiraid', 'call', 'kill', 'setlogs', 'help', 'protect', 'trustinvite', 'traps',
       '8ball', 'coinflip', 'dice', 'compliment',
-      'say', 'giveaway', 'pull', 'remind', 'snipe', 'welcome',
+      'say', 'giveaway', 'pull', 'remind', 'snipe', 'welcome', 'leave', 'partner', 'roles', 'verify', 'autorole',
     ];
     for (const name of expected) {
       assert.ok(loaded.has(name), `missing command ${name}`);
@@ -576,7 +576,7 @@ async function main() {
     const json = ui.card({ type: 'info', title: 'Docke Help', body: 'Body', timestamp: true }).toJSON();
     const text = JSON.stringify(json);
     assert.ok(text.includes('DockeDock System'), 'footer brand missing');
-    assert.ok(text.includes('Docke v1.9'), 'version label missing from footer');
+    assert.ok(text.includes('Docke v2.0'), 'version label missing from footer');
     const titleNode = json.components[0];
     const title = titleNode.content || titleNode.components?.[0]?.content || '';
     assert.ok(title.startsWith('## '), 'title must be a heading');
@@ -625,7 +625,7 @@ async function main() {
     assert.strictEqual(json.components[1].spacing, 2, 'the header divider must use Large spacing');
     const check = ui.validateCard(json);
     assert.ok(check.componentsOk && check.textOk);
-    assert.ok(JSON.stringify(json).includes('Docke v1.9'));
+    assert.ok(JSON.stringify(json).includes('Docke v2.0'));
   });
 
   await test('v1.2 subtitle option renders a small header line under the title', async () => {
@@ -2892,7 +2892,7 @@ async function main() {
     assert.ok(helpText.includes('`.delwarns`') || helpText.includes('delwarns'), 'aliases must be listed for commands that have them');
     const botinfoText = await runCommand('botinfo');
     assert.ok(botinfoText.includes('Version'), 'botinfo must show the version');
-    assert.ok(botinfoText.includes('Docke v1.9'), 'botinfo must show the current version label');
+    assert.ok(botinfoText.includes('Docke v2.0'), 'botinfo must show the current version label');
     assert.ok(botinfoText.includes('Memory'), 'botinfo must show memory usage');
     assert.ok(botinfoText.includes('Icons'), 'botinfo must show the icon count');
     assert.ok(botinfoText.includes('Database'), 'botinfo must show the database state');
@@ -3573,6 +3573,237 @@ async function main() {
     // Non-admins cannot change the channel.
     const bad = { ...ix, memberPermissions: { has: () => false }, member: { id: 'u', permissions: { has: () => false } }, update: async () => { throw new Error('must not update'); } };
     await assert.rejects(() => say._internal.handleSayChannelSelect(bad, {}), /Administrator/);
+  });
+
+  // ------------------------------------------------------------ v2.0: community + role tools
+  await test('v2.0: partner records persist and partnership cards carry GitHub plus @here only', async () => {
+    const db = require('../src/utils/db');
+    const partner = require('../src/systems/partner');
+    const record = db.createPartner('g-v20-partner', {
+      partnerGuildId: '600000000000000001', partnerName: 'Open Source Guild',
+      inviteUrl: null, channelId: '600000000000000002', messageId: '600000000000000003',
+      createdBy: 'owner1', status: 'active',
+    });
+    assert.ok(record.id > 0);
+    assert.strictEqual(db.findPartner('g-v20-partner', '600000000000000001').id, record.id);
+    assert.strictEqual(db.listPartners('g-v20-partner', 'active').length, 1);
+    const built = partner.buildPartnershipCard({ partnerGuildId: '600000000000000001', partnerName: 'Open Source Guild' });
+    const payload = partner.partnershipPayload(built);
+    const text = JSON.stringify(payload);
+    assert.ok(text.includes('@here'));
+    assert.ok(text.includes('https://github.com/z-7z/DockeDock'));
+    assert.deepStrictEqual(payload.allowedMentions.parse, ['everyone']);
+    const buttonStyles = [...text.matchAll(/"style":(\d+)/g)].map(match => Number(match[1]));
+    assert.ok(buttonStyles.includes(5), 'GitHub button stays a Link button');
+    assert.strictEqual(db.updatePartner(record.id, { status: 'ended', endedAt: Date.now() }).status, 'ended');
+    assert.strictEqual(db.removePartner(record.id), true);
+  });
+
+  await test('v2.0: partner buttons refresh and confirm deletion only in their owner server', async () => {
+    const db = require('../src/utils/db');
+    const partner = require('../src/systems/partner');
+    const config = require('../src/config');
+    const previousOwner = config.ownerId;
+    config.ownerId = 'owner1';
+    const ownerGuild = { id: 'g-v20-partner-interaction', name: 'Owner Guild', channels: { cache: new Map() } };
+    let edited = 0;
+    let deleted = 0;
+    const oldMessage = { edit: async () => { edited += 1; } };
+    const channel = {
+      id: '600000000000000050',
+      messages: { fetch: async () => oldMessage },
+      delete: async () => { deleted += 1; },
+    };
+    const partnerGuild = {
+      id: '600000000000000051', name: 'Partner Guild',
+      channels: { cache: new Map([[channel.id, channel]]) },
+      members: { me: { permissions: { has: () => true } } },
+    };
+    const record = db.createPartner(ownerGuild.id, {
+      partnerGuildId: partnerGuild.id, partnerName: partnerGuild.name,
+      channelId: channel.id, messageId: '600000000000000052', createdBy: 'owner1',
+    });
+    const client = { guilds: { cache: new Map([[ownerGuild.id, ownerGuild], [partnerGuild.id, partnerGuild]]) } };
+    const makeInteraction = guildId => {
+      const replies = [];
+      const interaction = {
+        guild: ownerGuild, guildId, client, user: { id: 'owner1', username: 'owner' },
+        deferUpdate: async () => { interaction.deferred = true; },
+        editReply: async payload => replies.push(payload),
+      };
+      return { interaction, replies };
+    };
+    try {
+      const refresh = makeInteraction(ownerGuild.id);
+      await partner._internal.handlePartnerButton(refresh.interaction, { action: 'refresh', rest: [String(record.id)] });
+      assert.strictEqual(edited, 1, 'refresh edits the existing partner announcement');
+      assert.ok(refresh.replies.length);
+
+      const wrongGuild = makeInteraction('g-somewhere-else');
+      await partner._internal.handlePartnerButton(wrongGuild.interaction, { action: 'remove', rest: [String(record.id)] });
+      assert.strictEqual(deleted, 0, 'a button copied into a different guild cannot remove this partnership');
+      assert.strictEqual(db.getPartner(record.id).status, 'active');
+
+      const confirm = makeInteraction(ownerGuild.id);
+      await partner._internal.handlePartnerButton(confirm.interaction, { action: 'confirmremove', rest: [String(record.id)] });
+      assert.strictEqual(deleted, 1, 'confirmed removal deletes the partnership room');
+      assert.strictEqual(db.getPartner(record.id).status, 'ended');
+      assert.ok(confirm.replies.length);
+    } finally {
+      config.ownerId = previousOwner;
+    }
+  });
+
+  await test('v2.0: welcome cards omit setup hints, include avatars, and leave messages never ping', async () => {
+    const welcome = require('../src/systems/welcome');
+    const settings = require('../src/systems/settings');
+    const guildId = 'g-v20-welcome';
+    const sent = [];
+    const channel = {
+      id: 'c-v20-welcome', isTextBased: () => true,
+      permissionsFor: () => ({ has: () => true }),
+      send: async payload => { sent.push(payload); return { id: `m${sent.length}` }; },
+    };
+    const guild = {
+      id: guildId, name: 'Community', memberCount: 17,
+      channels: { cache: new Map([[channel.id, channel]]) },
+      members: { me: { id: 'bot1', permissions: { has: () => true } } },
+    };
+    settings.setWelcomeChannelId(guildId, channel.id);
+    settings.setWelcomeMessage(guildId, 'Hello {name} in {server}');
+    settings.setLeaveChannelId(guildId, channel.id);
+    settings.setLeaveMessage(guildId, '{name} left {server}; count {count}');
+    const member = {
+      id: '600000000000000010', guild,
+      user: { id: '600000000000000010', username: 'Nova', bot: false, displayAvatarURL: () => 'https://cdn.discordapp.com/avatars/600000000000000010/avatar.png' },
+    };
+    assert.strictEqual(await welcome.sendWelcomeMessage(member), true);
+    const welcomeText = JSON.stringify(sent[0]);
+    assert.ok(welcomeText.includes('avatar.png'));
+    assert.ok(!welcomeText.includes('Use .welcome status'), 'public join card has no configuration hint');
+    assert.deepStrictEqual(sent[0].allowedMentions.users, [member.id]);
+    assert.strictEqual(await welcome.sendLeaveMessage(member), true);
+    assert.ok(JSON.stringify(sent[1]).includes('count 17'));
+    assert.deepStrictEqual(sent[1].allowedMentions.parse, []);
+    assert.strictEqual(await welcome.sendLeaveMessage({ ...member, user: { ...member.user, bot: true } }), false);
+  });
+
+  await test('v2.0: self-role menu is gray, respects role guards, and toggles roles', async () => {
+    const { PermissionFlagsBits } = require('discord.js');
+    const settings = require('../src/systems/settings');
+    const selfroles = require('../src/systems/selfroles');
+    const role = {
+      id: '600000000000000020', name: 'Artist', position: 2, managed: false,
+      permissions: { has: () => false, toArray: () => [] },
+      comparePositionTo(other) { return this.position - other.position; },
+    };
+    const botTop = { id: 'bot-top', position: 10, comparePositionTo(other) { return this.position - other.position; } };
+    const actorTop = { id: 'member-top', position: 4, comparePositionTo(other) { return this.position - other.position; } };
+    const memberRoles = new Map();
+    const guild = {
+      id: 'g-v20-selfroles', ownerId: 'guild-owner', roles: { cache: new Map([[role.id, role]]) },
+      members: { me: { id: 'bot1', permissions: { has: flag => flag === PermissionFlagsBits.ManageRoles || flag === PermissionFlagsBits.Administrator, toArray: () => [] }, roles: { highest: botTop } } },
+    };
+    const member = {
+      id: '600000000000000021', user: { id: '600000000000000021', username: 'Nova' }, guild,
+      permissions: { has: flag => flag === PermissionFlagsBits.ManageRoles || flag === PermissionFlagsBits.Administrator, toArray: () => [] },
+      roles: {
+        cache: memberRoles, highest: actorTop,
+        add: async id => memberRoles.set(id, role), remove: async id => memberRoles.delete(id),
+      },
+    };
+    settings.setSelfRoleIds(guild.id, []);
+    await selfroles.addSelfRole(guild, role);
+    const panel = selfroles.buildSelfRolePanel(guild).toJSON();
+    const serialized = JSON.stringify(panel);
+    assert.ok(serialized.includes(`selfroles:toggle:${role.id}`));
+    assert.ok(serialized.includes('"style":2'), 'role menu buttons are gray');
+    const replies = [];
+    const interaction = {
+      guild, member, user: member.user,
+      deferUpdate: async () => { interaction.deferred = true; },
+      followUp: async payload => replies.push(payload),
+    };
+    await selfroles._internal.handleSelfRoleButton(interaction, { action: 'toggle', rest: [role.id] });
+    assert.ok(memberRoles.has(role.id));
+    await selfroles._internal.handleSelfRoleButton(interaction, { action: 'toggle', rest: [role.id] });
+    assert.ok(!memberRoles.has(role.id));
+    assert.strictEqual(replies.length, 2);
+    assert.ok(replies.every(payload => (payload.flags & 64) === 64), 'toggle confirmations are ephemeral and do not overwrite the shared panel');
+  });
+
+  await test('v2.0: verification panel grants the verified role and removes unverified', async () => {
+    const { PermissionFlagsBits } = require('discord.js');
+    const settings = require('../src/systems/settings');
+    const verify = require('../src/systems/verify');
+    const makeRole = (id, name, position) => ({
+      id, name, position, managed: false,
+      permissions: { has: () => false, toArray: () => [] },
+      comparePositionTo(other) { return this.position - other.position; },
+    });
+    const verified = makeRole('600000000000000030', 'Verified', 2);
+    const unverified = makeRole('600000000000000031', 'Unverified', 1);
+    const top = makeRole('bot-top', 'Bot', 10);
+    const roles = new Map([[verified.id, verified], [unverified.id, unverified]]);
+    const memberRoles = new Map([[unverified.id, unverified]]);
+    const guild = {
+      id: 'g-v20-verify', ownerId: 'guild-owner', roles: { cache: roles },
+      members: { me: { id: 'bot1', permissions: { has: flag => flag === PermissionFlagsBits.ManageRoles, toArray: () => [] }, roles: { highest: top } } },
+    };
+    const member = {
+      id: '600000000000000032', user: { id: '600000000000000032', username: 'Nova' }, guild,
+      roles: {
+        cache: memberRoles, highest: makeRole('member-top', 'Member top', 0),
+        add: async id => memberRoles.set(id, roles.get(id)), remove: async id => memberRoles.delete(id),
+      },
+    };
+    settings.setVerifyRoleId(guild.id, verified.id);
+    settings.setVerifyRemoveRoleId(guild.id, unverified.id);
+    const json = verify.buildVerifyPanel(guild).toJSON();
+    assert.ok(JSON.stringify(json).includes(`verify:go:${guild.id}`));
+    assert.match(verify.rolePowerIssue({ permissions: { has: flag => flag === PermissionFlagsBits.Administrator } }), /must not grant administrative/i);
+    const replies = [];
+    const interaction = {
+      guild, member, user: member.user,
+      deferUpdate: async () => { interaction.deferred = true; },
+      followUp: async payload => replies.push(payload),
+    };
+    await verify._internal.handleVerifyButton(interaction, { action: 'go', rest: [guild.id] });
+    assert.ok(memberRoles.has(verified.id));
+    assert.ok(!memberRoles.has(unverified.id));
+    assert.strictEqual(replies.length, 1);
+    assert.strictEqual(replies[0].flags & 64, 64, 'verification confirmation is private and leaves the panel active');
+  });
+
+  await test('v2.0: autoroles include the configured unverified role on join', async () => {
+    const { PermissionFlagsBits } = require('discord.js');
+    const settings = require('../src/systems/settings');
+    const { applyAutoRoles } = require('../src/systems/autorole');
+    const makeRole = (id, name, position) => ({
+      id, name, position, managed: false,
+      permissions: { has: () => false, toArray: () => [] },
+      comparePositionTo(other) { return this.position - other.position; },
+    });
+    const auto = makeRole('600000000000000040', 'Member', 1);
+    const unverified = makeRole('600000000000000041', 'Unverified', 2);
+    const top = makeRole('bot-top', 'Bot', 10);
+    const roleCache = new Map([[auto.id, auto], [unverified.id, unverified]]);
+    const memberRoles = new Map();
+    const guild = {
+      id: 'g-v20-autorole', roles: { cache: roleCache },
+      members: { me: { id: 'bot1', permissions: { has: flag => flag === PermissionFlagsBits.ManageRoles || flag === PermissionFlagsBits.Administrator, toArray: () => [] }, roles: { highest: top } } },
+    };
+    const member = {
+      id: '600000000000000042', user: { id: '600000000000000042', username: 'Nova', bot: false }, guild,
+      roles: { cache: memberRoles, highest: makeRole('member-top', 'Member top', 0), add: async id => memberRoles.set(id, roleCache.get(id)) },
+    };
+    settings.setAutoRoleIds(guild.id, [auto.id]);
+    settings.setVerifyRoleId(guild.id, '600000000000000043');
+    settings.setVerifyRemoveRoleId(guild.id, unverified.id);
+    const result = await applyAutoRoles(member);
+    assert.deepStrictEqual(new Set(result.applied), new Set([auto.id, unverified.id]));
+    assert.ok(memberRoles.has(auto.id) && memberRoles.has(unverified.id));
+    assert.deepStrictEqual(await applyAutoRoles({ ...member, user: { ...member.user, bot: true } }), { applied: [], skipped: [], errors: [] });
   });
 
   // ------------------------------------------------------------- done
