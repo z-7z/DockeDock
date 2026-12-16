@@ -316,17 +316,21 @@ async function main() {
     await assert.rejects(() => partner.execute(outsider), /bot owner/i);
   });
 
-  await run('monit is server-owner-only and its status card renders', async () => {
-    const guild = makeGuild({ id: 'g-monit-command' });
+  await run('monit accepts the server owner or configured bot owner and rejects other members', async () => {
+    const guild = makeGuild({ id: 'g-monit-command', ownerId: 'server-owner-2' });
     const cmd = commands.getCommand('monit');
-    assert.ok(cmd.permissions.includes('ManageGuild'));
+    assert.deepStrictEqual(cmd.permissions, [], 'authorization is handled by the server-owner/bot-owner allowlist');
     assert.ok(cmd.botPermissions.includes('ViewAuditLog'));
     assert.ok(cmd.botPermissions.includes('ManageRoles'));
-    const ctx = makeCtx(cmd, 'status', guild);
-    await cmd.execute(ctx);
-    assertValidCardPayload(ctx.payloads[0]);
+    const botOwnerCtx = makeCtx(cmd, 'status', guild);
+    await cmd.execute(botOwnerCtx);
+    assertValidCardPayload(botOwnerCtx.payloads[0]);
+    const serverOwner = { id: guild.ownerId, user: { id: guild.ownerId, username: 'server-owner' }, permissions: { has: () => false } };
+    const serverOwnerCtx = makeCtx(cmd, 'status', guild, { member: serverOwner });
+    await cmd.execute(serverOwnerCtx);
+    assertValidCardPayload(serverOwnerCtx.payloads[0]);
     const outsider = makeCtx(cmd, 'status', guild, { member: { id: 'not-owner', user: { id: 'not-owner', username: 'outsider' }, permissions: { has: () => true } } });
-    await assert.rejects(() => cmd.execute(outsider), /server owner/i);
+    await assert.rejects(() => cmd.execute(outsider), /server owner.*bot owner/i);
 
     const target = {
       id: '600000000000000081', user: { id: '600000000000000081', username: 'guarded', bot: false },
