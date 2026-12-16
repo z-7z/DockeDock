@@ -113,6 +113,11 @@ Aliases: `.poll`, `.vote`. One vote per member (picking another option replaces 
 | `.partner add <guild id \| invite> [room]` | **Bot owner only.** Create a partnership room in a server the bot is already in and post an `@here` card linking the open-source GitHub repository. Does not invite people to the owner's locked server. |
 | `.partner list [all]` / `.partner refresh <id>` / `.partner remove <id>` | Manage partnerships; ending one asks for confirmation and removes its partnership room. **Bot owner only.** |
 | `.partner text [message \| reset]` / `.partner panel [#channel]` | Customize the partnership card or post the owner's control panel. **Bot owner only.** |
+| `.monit @member [@role]` | **Server owner only.** Monitor high-impact audit-log actions, ping the owner and remove guarded/high-risk roles when possible. An optional role is also guarded. |
+| `.monit list` / `.monit remove @member` / `.monit off` | View or manage the monitored-member watchlist. |
+| `.monit channel #channel` / `.monit channel off` | Configure a private alert channel that pings the server owner; owner DMs are also attempted. |
+
+`.monit` requires the bot to have **View Audit Log** and **Manage Roles**. It watches bot additions, bans, kicks, channel/role changes, permission overrides, webhooks, integrations, AutoMod, invite changes and bulk deletions. Only the server owner can configure it.
 
 ## `.say` — owner messages
 

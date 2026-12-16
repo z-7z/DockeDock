@@ -304,7 +304,7 @@ async function main() {
 
   await run('v2.0 role, verification, leave and partner commands render their status cards', async () => {
     const guild = makeGuild({ id: 'g-v20-command' });
-    for (const name of ['roles', 'verify', 'autorole', 'leave', 'partner']) {
+    for (const name of ['roles', 'verify', 'autorole', 'leave', 'partner', 'monit']) {
       const cmd = commands.getCommand(name);
       const ctx = makeCtx(cmd, '', guild);
       await cmd.execute(ctx);
@@ -314,6 +314,34 @@ async function main() {
     const partner = commands.getCommand('partner');
     const outsider = makeCtx(partner, '', guild, { member: { id: 'not-owner', user: { id: 'not-owner', username: 'outsider' } } });
     await assert.rejects(() => partner.execute(outsider), /bot owner/i);
+  });
+
+  await run('monit is server-owner-only and its status card renders', async () => {
+    const guild = makeGuild({ id: 'g-monit-command' });
+    const cmd = commands.getCommand('monit');
+    assert.ok(cmd.permissions.includes('ManageGuild'));
+    assert.ok(cmd.botPermissions.includes('ViewAuditLog'));
+    assert.ok(cmd.botPermissions.includes('ManageRoles'));
+    const ctx = makeCtx(cmd, 'status', guild);
+    await cmd.execute(ctx);
+    assertValidCardPayload(ctx.payloads[0]);
+    const outsider = makeCtx(cmd, 'status', guild, { member: { id: 'not-owner', user: { id: 'not-owner', username: 'outsider' }, permissions: { has: () => true } } });
+    await assert.rejects(() => cmd.execute(outsider), /server owner/i);
+
+    const target = {
+      id: '600000000000000081', user: { id: '600000000000000081', username: 'guarded', bot: false },
+      roles: { cache: new Map([[guild.roles.cache.get('500000000000000001').id, guild.roles.cache.get('500000000000000001')]]) },
+    };
+    guild.members.cache.set(target.id, target);
+    guild.members.fetch = async id => guild.members.cache.get(id) || null;
+    const settings = require('../src/systems/settings');
+    const add = makeCtx(cmd, `<@${target.id}> <@&500000000000000001>`, guild);
+    await cmd.execute(add);
+    assertValidCardPayload(add.payloads[0]);
+    assert.ok(settings.getMonitoredMembers(guild.id).some(record => record.memberId === target.id && record.guardedRoleIds.includes('500000000000000001')));
+    const remove = makeCtx(cmd, `remove <@${target.id}>`, guild);
+    await cmd.execute(remove);
+    assert.ok(!settings.getMonitoredMembers(guild.id).some(record => record.memberId === target.id));
   });
 
   await run('v2.0 role and verification commands configure and post menus', async () => {
