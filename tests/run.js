@@ -4039,6 +4039,46 @@ async function main() {
     assert.ok(builder.buildTemplatePreviewCard({ id: guild.id, name: 'Guild' }, draft).toJSON());
   });
 
+  await test('v2.2: server Gemini key modal saves encrypted credentials and never displays the key', async () => {
+    const builder = require('../src/systems/templateBuilder');
+    const db = require('../src/utils/db');
+    const config = require('../src/config');
+    const previousToken = config.token;
+    const previousEnvKey = config.geminiApiKey;
+    const guildId = '600000000000000094';
+    const apiKey = 'private-modal-gemini-key-123456';
+    const replies = [];
+    const modal = builder.buildGeminiKeyModal(guildId).toJSON();
+    assert.strictEqual(modal.custom_id, `template:key-modal:${guildId}`);
+    assert.strictEqual(modal.components[0].components[0].custom_id, 'api-key');
+    config.token = 'test-discord-bot-token-for-encryption';
+    config.geminiApiKey = '';
+    const interaction = {
+      guild: { id: guildId, ownerId: 'owner1' },
+      user: { id: 'owner1' },
+      fields: { getTextInputValue: name => name === 'api-key' ? apiKey : '' },
+      reply: async payload => replies.push(payload),
+    };
+    try {
+      await builder._internal.handleModal(interaction, { action: 'key-modal', rest: [guildId] });
+      const encrypted = db.getDatabase().getSetting(guildId, builder.TEMPLATE_GEMINI_KEY, null);
+      assert.ok(encrypted && encrypted.startsWith('v1:'), 'a versioned encrypted value is persisted');
+      assert.ok(!encrypted.includes(apiKey), 'plaintext key is not stored');
+      assert.strictEqual(builder.getGeminiApiKey(guildId), apiKey);
+      assert.strictEqual(builder.getGeminiKeyStatus(guildId), 'Server key saved · hidden');
+      assert.strictEqual(replies.length, 1);
+      assert.strictEqual(replies[0].flags & 64, 64, 'saved confirmation is ephemeral');
+      assert.ok(!JSON.stringify(replies[0]).includes(apiKey), 'reply never echoes the key');
+      assert.ok(!JSON.stringify(builder.buildTemplatePanelCard(interaction.guild).toJSON()).includes(apiKey), 'panel never displays the key');
+      builder.clearGeminiApiKey(guildId);
+      assert.strictEqual(builder.getGeminiApiKey(guildId), '');
+      assert.strictEqual(builder.getGeminiKeyStatus(guildId), 'Not configured');
+    } finally {
+      config.token = previousToken;
+      config.geminiApiKey = previousEnvKey;
+    }
+  });
+
   await test('v2.2: template installation rejects overlapping installs for the same guild', async () => {
     const { PermissionFlagsBits } = require('discord.js');
     const builder = require('../src/systems/templateBuilder');
