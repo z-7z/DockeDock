@@ -4013,6 +4013,91 @@ async function main() {
     assert.ok(panel.includes('Load Models for This Key'));
   });
 
+  await test('v2.2.2: generation automatically retries other key-listed models after a 404', async () => {
+    const builder = require('../src/systems/templateBuilder');
+    const guildId = '600000000000000097';
+    const requestedModels = [];
+    const result = await builder.generateServerTemplateForGuild({
+      guildId,
+      idea: 'A friendly community for building Roblox games.',
+      audience: 'English-speaking creators',
+      scope: 'both',
+      model: 'gemini-4-flash-lite',
+      apiKey: 'private-fallback-test-key',
+      fetchImpl: async url => {
+        const text = String(url);
+        if (text.includes('/models?')) return {
+          ok: true,
+          status: 200,
+          json: async () => ({ models: [
+            { name: 'models/gemini-4-flash-lite', displayName: 'Gemini 4 Flash Lite', supportedGenerationMethods: ['generateContent'] },
+            { name: 'models/gemini-4-flash', displayName: 'Gemini 4 Flash', supportedGenerationMethods: ['generateContent'] },
+          ] }),
+        };
+        const match = text.match(/models\/([^:]+):generateContent/);
+        const modelId = decodeURIComponent(match?.[1] || '');
+        requestedModels.push(modelId);
+        if (modelId === 'gemini-4-flash-lite') return { ok: false, status: 404, json: async () => ({}) };
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+            title: 'Fallback Success', description: 'Generated using the next key-listed model',
+            categories: [{ name: 'Community', channels: [{ name: 'general', type: 'text' }] }], roles: [],
+          }) }] } }] }),
+        };
+      },
+    });
+    assert.deepStrictEqual(requestedModels, ['gemini-4-flash-lite', 'gemini-4-flash']);
+    assert.strictEqual(result.generatedModel, 'gemini-4-flash');
+    assert.strictEqual(builder.getModel(guildId), 'gemini-4-flash');
+  });
+
+  await test('v2.2.2: Gemini 5xx errors retry with backoff then fall back to another model', async () => {
+    const builder = require('../src/systems/templateBuilder');
+    const guildId = '600000000000000098';
+    const requestedModels = [];
+    const retryDelays = [];
+    let overloadedAttempts = 0;
+    const result = await builder.generateServerTemplateForGuild({
+      guildId,
+      idea: 'A supportive LuaU learning and game development community.',
+      audience: 'Roblox creators',
+      scope: 'both',
+      model: 'gemini-4-flash-lite',
+      apiKey: 'private-retry-test-key',
+      sleepImpl: async ms => retryDelays.push(ms),
+      fetchImpl: async url => {
+        const text = String(url);
+        if (text.includes('/models?')) return {
+          ok: true,
+          status: 200,
+          json: async () => ({ models: [
+            { name: 'models/gemini-4-flash-lite', displayName: 'Gemini 4 Flash Lite', supportedGenerationMethods: ['generateContent'] },
+            { name: 'models/gemini-4-flash', displayName: 'Gemini 4 Flash', supportedGenerationMethods: ['generateContent'] },
+          ] }),
+        };
+        const modelId = decodeURIComponent(text.match(/models\/([^:]+):generateContent/)?.[1] || '');
+        requestedModels.push(modelId);
+        if (modelId === 'gemini-4-flash-lite' && overloadedAttempts < 3) {
+          overloadedAttempts += 1;
+          return { ok: false, status: 503, headers: { get: () => null } };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+            title: 'Available Model', description: 'The fallback model succeeded',
+            categories: [{ name: 'Community', channels: [{ name: 'general', type: 'text' }] }], roles: [],
+          }) }] } }] }),
+        };
+      },
+    });
+    assert.deepStrictEqual(retryDelays, [700, 1400], '503 responses use bounded exponential backoff');
+    assert.deepStrictEqual(requestedModels, ['gemini-4-flash-lite', 'gemini-4-flash-lite', 'gemini-4-flash-lite', 'gemini-4-flash']);
+    assert.strictEqual(result.generatedModel, 'gemini-4-flash');
+  });
+
   await test('v2.2.1: loading models from the panel refreshes the dropdown for the configured key', async () => {
     const builder = require('../src/systems/templateBuilder');
     const config = require('../src/config');
@@ -4054,15 +4139,22 @@ async function main() {
     const previousKey = config.geminiApiKey;
     const previousFetch = global.fetch;
     config.geminiApiKey = 'test-gemini-key';
-    global.fetch = async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify({
-        title: 'Private Preview', description: 'A friendly place',
-        categories: [{ name: 'Welcome', channels: [{ name: 'start-here', type: 'text', topic: 'Introduce yourself' }] }],
-        roles: [{ name: 'Member', color: '#123456', purpose: 'Community member' }],
-      }) }] } }] }),
-    });
+    global.fetch = async url => {
+      if (String(url).includes('/models?')) return {
+        ok: true,
+        status: 200,
+        json: async () => ({ models: [{ name: 'models/gemini-2.5-flash', displayName: 'Gemini 2.5 Flash', supportedGenerationMethods: ['generateContent'] }] }),
+      };
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify({
+          title: 'Private Preview', description: 'A friendly place',
+          categories: [{ name: 'Welcome', channels: [{ name: 'start-here', type: 'text', topic: 'Introduce yourself' }] }],
+          roles: [{ name: 'Member', color: '#123456', purpose: 'Community member' }],
+        }) }] } }] }),
+      };
+    };
     const guild = { id: '600000000000000092', name: 'Private Guild', ownerId: 'owner1' };
     const replies = [];
     const edits = [];

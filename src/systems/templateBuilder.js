@@ -27,6 +27,8 @@ const TEMPLATE_MODELS_KEY = 'template_builder_models_v22';
 const MAX_DRAFT_AGE_MS = 24 * 60 * 60 * 1000;
 const MAX_CHANNELS = 20;
 const MAX_ROLES = 12;
+const MAX_GENERATION_MODEL_ATTEMPTS = 4;
+const MAX_GEMINI_SERVICE_RETRIES = 2;
 const installingGuilds = new Set();
 
 // Common candidates shown before the owner loads the live catalog for their key.
@@ -397,15 +399,29 @@ async function listAvailableGeminiModels({ apiKey, fetchImpl = globalThis.fetch 
   return models;
 }
 
-function saveAvailableModels(guildId, models) {
+function saveAvailableModels(guildId, models, preferredModel = null) {
   const safe = sortGeminiModels((Array.isArray(models) ? models : [])
     .filter(model => isValidGeminiModelId(model?.id))
     .map(model => ({ id: model.id, label: String(model.label || model.id).slice(0, 100), description: String(model.description || '').slice(0, 100) })))
     .slice(0, 25);
   if (!safe.length) throw new UserError('No usable Gemini models were found for this key.');
   if (!setSetting(guildId, TEMPLATE_MODELS_KEY, safe)) throw new UserError('The model list could not be saved. Check that the database is writable.');
-  if (!setSetting(guildId, TEMPLATE_MODEL_KEY, safe[0].id)) throw new UserError('The default model could not be saved. Check that the database is writable.');
+  const selected = safe.some(model => model.id === preferredModel) ? preferredModel : safe[0].id;
+  if (!setSetting(guildId, TEMPLATE_MODEL_KEY, selected)) throw new UserError('The default model could not be saved. Check that the database is writable.');
   return safe;
+}
+
+function geminiRetryDelay(response, attempt) {
+  const retryAfter = response?.headers?.get?.('retry-after');
+  const seconds = Number(retryAfter);
+  if (Number.isFinite(seconds) && seconds > 0) return Math.min(5000, Math.max(300, seconds * 1000));
+  const date = Date.parse(String(retryAfter || ''));
+  if (Number.isFinite(date) && date > Date.now()) return Math.min(5000, Math.max(300, date - Date.now()));
+  return Math.min(3000, 700 * (2 ** attempt));
+}
+
+function waitForGeminiRetry(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
 }
 
 function parseGeminiPayload(data) {
@@ -416,7 +432,7 @@ function parseGeminiPayload(data) {
   return parseJsonResponse(text);
 }
 
-async function generateServerTemplate({ idea, audience = '', guildName = '', scope = 'both', model = MODELS[0].id, apiKey = config.geminiApiKey, fetchImpl = globalThis.fetch }) {
+async function generateServerTemplate({ idea, audience = '', guildName = '', scope = 'both', model = MODELS[0].id, apiKey = config.geminiApiKey, fetchImpl = globalThis.fetch, sleepImpl = waitForGeminiRetry }) {
   if (!apiKey) throw new UserError('Gemini is not configured. Set a server key with the private key form in this panel, or configure `GEMINI_API_KEY` privately.');
   if (typeof fetchImpl !== 'function') throw new UserError('This runtime does not provide fetch; run the bot with Node.js 22 or newer.');
   if (String(idea || '').trim().length < 10 || String(idea).length > 1200) throw new UserError('Describe the server idea in 10–1200 characters.');
@@ -434,25 +450,44 @@ async function generateServerTemplate({ idea, audience = '', guildName = '', sco
   ].join('\n\n');
 
   let response;
-  try {
-    response = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      signal: AbortSignal.timeout(35_000),
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: 'application/json', temperature: 0.65, maxOutputTokens: 4096 },
-      }),
-    });
-  } catch (error) {
-    log.warn('Gemini template request failed before a response was received', { name: error?.name || 'Error' });
-    throw new UserError('Could not reach Gemini. Check the server connection and try again.');
+  for (let attempt = 0; attempt <= MAX_GEMINI_SERVICE_RETRIES; attempt += 1) {
+    try {
+      response = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        signal: AbortSignal.timeout(35_000),
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: { responseMimeType: 'application/json', temperature: 0.65, maxOutputTokens: 4096 },
+        }),
+      });
+    } catch (error) {
+      if (attempt < MAX_GEMINI_SERVICE_RETRIES) {
+        await sleepImpl(Math.min(3000, 700 * (2 ** attempt)));
+        continue;
+      }
+      log.warn('Gemini template request failed before a response was received', { name: error?.name || 'Error' });
+      throw new UserError('Could not reach Gemini after automatic retries. Check the connection and try again shortly.');
+    }
+    const retryable = [500, 502, 503, 504].includes(response.status);
+    if (!retryable || attempt >= MAX_GEMINI_SERVICE_RETRIES) break;
+    await sleepImpl(geminiRetryDelay(response, attempt));
   }
   if (!response.ok) {
     const status = response.status;
+    if (status >= 500) {
+      const error = new UserError(`Gemini is temporarily unavailable (HTTP ${status}). Automatic retries were exhausted.`);
+      error.code = 'GEMINI_SERVICE_UNAVAILABLE';
+      error.status = status;
+      throw error;
+    }
     if (status === 401 || status === 403) throw new UserError('Gemini rejected the API key. Re-enter the server key in this panel or check the private `GEMINI_API_KEY` environment setting.');
     if (status === 429) throw new UserError('Gemini rate limit reached. Wait a little, or check the API quota and billing for this key.');
-    if (status === 404) throw new UserError(`Gemini model \`${model}\` is unavailable to this key. Use **Load Models for This Key** in the panel, then select one of the returned models.`);
+    if (status === 404) {
+      const error = new UserError(`Gemini model \`${model}\` is unavailable to this key.`);
+      error.code = 'GEMINI_MODEL_UNAVAILABLE';
+      throw error;
+    }
     log.warn('Gemini API returned a non-success response', { status });
     throw new UserError(`Gemini could not generate the template (HTTP ${status}). Try again later.`);
   }
@@ -465,6 +500,65 @@ async function generateServerTemplate({ idea, audience = '', guildName = '', sco
     log.warn('Gemini response could not be parsed as a server template', { name: error?.name || 'Error' });
     throw new UserError('Gemini returned an unreadable template. Try again with a clearer server description.');
   }
+}
+
+
+async function generateServerTemplateForGuild({ guildId, idea, audience = '', guildName = '', scope = 'both', model, apiKey = getGeminiApiKey(guildId), fetchImpl = globalThis.fetch, sleepImpl = waitForGeminiRetry }) {
+  if (!apiKey) throw new UserError('Set a server key with the private key form, or configure `GEMINI_API_KEY` privately before generating.');
+  const cached = getSetting(guildId, TEMPLATE_MODELS_KEY, null);
+  let models = Array.isArray(cached) && cached.length ? getAvailableModels(guildId) : null;
+  if (!models) {
+    models = await listAvailableGeminiModels({ apiKey, fetchImpl });
+    saveAvailableModels(guildId, models, model);
+  }
+
+  const attempted = new Set();
+  let lastUnavailable = null;
+  let lastServiceError = null;
+  const tryModels = async candidates => {
+    let attempts = 0;
+    for (const candidate of candidates) {
+      const modelId = typeof candidate === 'string' ? candidate : candidate?.id;
+      if (!isValidGeminiModelId(modelId) || attempted.has(modelId) || attempts >= MAX_GENERATION_MODEL_ATTEMPTS) continue;
+      attempted.add(modelId);
+      attempts += 1;
+      try {
+        const draft = await generateServerTemplate({ idea, audience, guildName, scope, model: modelId, apiKey, fetchImpl, sleepImpl });
+        draft.generatedModel = modelId;
+        setSetting(guildId, TEMPLATE_MODEL_KEY, modelId);
+        return draft;
+      } catch (error) {
+        if (error?.code === 'GEMINI_MODEL_UNAVAILABLE') {
+          lastUnavailable = error;
+          log.info('Gemini model returned 404; trying another model available to the server key', { model: modelId });
+          continue;
+        }
+        if (error?.code === 'GEMINI_SERVICE_UNAVAILABLE') {
+          lastServiceError = error;
+          log.warn('Gemini remained unavailable after retries; trying another model', { model: modelId, status: error.status });
+          continue;
+        }
+        throw error;
+      }
+    }
+    return null;
+  };
+
+  const firstPass = await tryModels([model, ...models]);
+  if (firstPass) return firstPass;
+  if (lastServiceError && !lastUnavailable) {
+    throw new UserError('Google Gemini is still unavailable after automatic retries and trying alternate models. Please try again in a minute.');
+  }
+
+  // Catalogs can include models that the key cannot actually invoke. Refresh
+  // once after 404s and try any other candidates before showing a final error.
+  const refreshed = await listAvailableGeminiModels({ apiKey, fetchImpl });
+  const currentModels = saveAvailableModels(guildId, refreshed, model);
+  const secondPass = await tryModels(currentModels);
+  if (secondPass) return secondPass;
+  if (lastServiceError) throw new UserError('Google Gemini is still unavailable after automatic retries and trying alternate models. Please try again in a minute.');
+
+  throw new UserError(`Gemini listed models for this key, but its generation endpoint returned 404 for every model tried. Check this key’s Google AI Studio project/API access. ${lastUnavailable?.message || ''}`.trim());
 }
 
 function previewLines(draft) {
@@ -496,7 +590,7 @@ function buildTemplatePreviewCard(guild, draft) {
     iconGuild: guild.id,
     body: `> **${draft.title}**\n${draft.description}`,
     blocks: [
-      `**Scope:** ${scopeLabel(draft.scope)}\n${clipped.join('\n')}`,
+      `**Scope:** ${scopeLabel(draft.scope)}${draft.generatedModel ? `\n**Gemini model:** ${escapeText(modelLabel(draft.generatedModel, guild.id), 90)}` : ''}\n${clipped.join('\n')}`,
       'Nothing has been installed yet. Choose exactly what to create. Docke only creates new items; it does not edit or delete existing channels or roles. Role permissions remain empty.',
     ],
     rows: [
@@ -739,7 +833,7 @@ async function handleModal(interaction, parts) {
   const model = getModel(guild.id);
   await interaction.reply(payloadFromCard(buildGeneratingCard(guild, model), { ephemeral: true }));
   try {
-    const draft = await generateServerTemplate({ idea, audience, guildName: serverName, scope, model, apiKey: getGeminiApiKey(guild.id) });
+    const draft = await generateServerTemplateForGuild({ guildId: guild.id, idea, audience, guildName: serverName, scope, model, apiKey: getGeminiApiKey(guild.id) });
     draft.createdBy = interaction.user.id;
     draft.guildId = guild.id;
     setDraft(guild.id, draft);
@@ -764,6 +858,8 @@ module.exports = {
   TEMPLATE_MODELS_KEY,
   MAX_CHANNELS,
   MAX_ROLES,
+  MAX_GENERATION_MODEL_ATTEMPTS,
+  MAX_GEMINI_SERVICE_RETRIES,
   isAuthorized,
   assertAuthorized,
   getModel,
@@ -786,6 +882,7 @@ module.exports = {
   parseGeminiPayload,
   normalizeTemplate,
   generateServerTemplate,
+  generateServerTemplateForGuild,
   previewLines,
   buildTemplatePreviewCard,
   botPermissionIssue,
