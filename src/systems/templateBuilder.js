@@ -1,6 +1,7 @@
 'use strict';
 
 /** Owner-controlled Gemini server-template generator and safe installer. */
+const { createHash, randomBytes, createCipheriv, createDecipheriv } = require('node:crypto');
 const {
   ActionRowBuilder,
   ModalBuilder,
@@ -21,6 +22,7 @@ const log = createLogger('TemplateBuilder');
 const TEMPLATE_DRAFT_KEY = 'template_builder_draft_v22';
 const TEMPLATE_MODEL_KEY = 'template_builder_model_v22';
 const TEMPLATE_SCOPE_KEY = 'template_builder_scope_v22';
+const TEMPLATE_GEMINI_KEY = 'template_builder_gemini_key_v22';
 const MAX_DRAFT_AGE_MS = 24 * 60 * 60 * 1000;
 const MAX_CHANNELS = 20;
 const MAX_ROLES = 12;
@@ -59,6 +61,58 @@ function getScope(guildId) {
   return SCOPES.some(item => item.id === scope) ? scope : 'both';
 }
 
+function hasServerGeminiKey(guildId) {
+  return Boolean(getSetting(guildId, TEMPLATE_GEMINI_KEY, null));
+}
+
+function credentialEncryptionKey() {
+  if (!config.token) throw new UserError('The bot token is not configured, so the server key cannot be encrypted safely.');
+  return createHash('sha256').update(`DockeDock Gemini key encryption v1\0${config.token}`).digest();
+}
+
+function encryptGeminiKey(apiKey) {
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', credentialEncryptionKey(), nonce);
+  const encrypted = Buffer.concat([cipher.update(apiKey, 'utf8'), cipher.final()]);
+  return `v1:${nonce.toString('base64')}:${cipher.getAuthTag().toString('base64')}:${encrypted.toString('base64')}`;
+}
+
+function decryptGeminiKey(value) {
+  const [version, nonceText, tagText, ciphertextText] = String(value || '').split(':');
+  if (version !== 'v1' || !nonceText || !tagText || !ciphertextText) throw new UserError('The saved server key is invalid. Please enter it again in the template panel.');
+  try {
+    const decipher = createDecipheriv('aes-256-gcm', credentialEncryptionKey(), Buffer.from(nonceText, 'base64'));
+    decipher.setAuthTag(Buffer.from(tagText, 'base64'));
+    return Buffer.concat([decipher.update(Buffer.from(ciphertextText, 'base64')), decipher.final()]).toString('utf8');
+  } catch {
+    throw new UserError('The saved server key could not be unlocked. If the bot token changed, enter the Gemini key again in the template panel.');
+  }
+}
+
+function getGeminiApiKey(guildId) {
+  const encrypted = getSetting(guildId, TEMPLATE_GEMINI_KEY, null);
+  return encrypted ? decryptGeminiKey(encrypted) : config.geminiApiKey;
+}
+
+function setGeminiApiKey(guildId, apiKey) {
+  const key = String(apiKey || '').trim();
+  if (key.length < 10 || key.length > 256) throw new UserError('Enter a Gemini API key between 10 and 256 characters.');
+  const saved = setSetting(guildId, TEMPLATE_GEMINI_KEY, encryptGeminiKey(key));
+  if (!saved) throw new UserError('The Gemini key could not be saved. Check that the database is writable.');
+  return true;
+}
+
+function clearGeminiApiKey(guildId) {
+  const cleared = setSetting(guildId, TEMPLATE_GEMINI_KEY, null);
+  if (!cleared) throw new UserError('The saved Gemini key could not be cleared. Check that the database is writable.');
+  return true;
+}
+
+function getGeminiKeyStatus(guildId) {
+  if (hasServerGeminiKey(guildId)) return 'Server key saved · hidden';
+  return config.geminiApiKey ? 'Environment key configured' : 'Not configured';
+}
+
 function getDraft(guildId) {
   const draft = getSetting(guildId, TEMPLATE_DRAFT_KEY, null);
   if (!draft || typeof draft !== 'object' || Date.now() - Number(draft.createdAt || 0) > MAX_DRAFT_AGE_MS) return null;
@@ -81,6 +135,7 @@ function buildTemplatePanelCard(guild) {
   const modelId = getModel(guild.id);
   const scopeId = getScope(guild.id);
   const draft = getDraft(guild.id);
+  const hasServerKey = hasServerGeminiKey(guild.id);
   return card({
     type: 'info',
     title: 'Docke Server Template Builder',
@@ -92,14 +147,14 @@ function buildTemplatePanelCard(guild) {
         ['AI Model', modelLabel(modelId)],
         ['Template', scopeLabel(scopeId)],
         ['Pending Preview', draft ? `Ready · generated <t:${Math.floor(draft.createdAt / 1000)}:R>` : 'None'],
+        ['Gemini API Key', getGeminiKeyStatus(guild.id)],
         ['Install Safety', 'Preview first · explicit confirmation · creates only new items'],
       ]),
       'You choose **channels only**, **roles only**, or **both**. Generated roles have **zero permissions**; channel permissions stay at the server’s normal defaults. This never deletes or edits existing rooms or roles. Your description is sent to Google Gemini to generate the preview.',
-      config.geminiApiKey
-        ? '-# Gemini API key is configured. Keep it secret; `.templete` never asks you to paste a key into Discord.'
-        : '-# Set `GEMINI_API_KEY` in your private environment (Railway Variables or `.env`) before generating. Never paste API keys into Discord.',
+      'Use the **Set Gemini Key** button to open a private Textbox and save a server-specific key. Docke encrypts it in SQLite and never displays it again. `GEMINI_API_KEY` can also be configured privately as a default for servers without their own key.',
     ],
     rows: [
+      actionRow(button({ id: 'template:key', label: hasServerKey ? 'Update Gemini Key' : 'Set Gemini Key' }), ...(hasServerKey ? [button({ id: 'template:clear-key', label: 'Clear Server Key' })] : [])),
       actionRow(button({ id: 'template:generate', label: 'Describe Server Idea' })),
       actionRow(
         select({
@@ -150,6 +205,22 @@ function buildGenerateModal(guildId) {
     new ActionRowBuilder().addComponents(audience),
     new ActionRowBuilder().addComponents(serverName),
   );
+  return modal;
+}
+
+function buildGeminiKeyModal(guildId) {
+  const modal = new ModalBuilder()
+    .setCustomId(`template:key-modal:${guildId}`)
+    .setTitle('Set Server Gemini Key');
+  const key = new TextInputBuilder()
+    .setCustomId('api-key')
+    .setLabel('Google Gemini API key')
+    .setStyle(TextInputStyle.Short)
+    .setPlaceholder('Paste your key here; it will not be shown again')
+    .setMinLength(10)
+    .setMaxLength(256)
+    .setRequired(true);
+  modal.addComponents(new ActionRowBuilder().addComponents(key));
   return modal;
 }
 
@@ -246,7 +317,7 @@ function parseGeminiPayload(data) {
 }
 
 async function generateServerTemplate({ idea, audience = '', guildName = '', scope = 'both', model = MODELS[0].id, apiKey = config.geminiApiKey, fetchImpl = globalThis.fetch }) {
-  if (!apiKey) throw new UserError('Gemini is not configured. Add `GEMINI_API_KEY` to Railway Variables or your private `.env`, then restart the bot. Do not post the key in chat.');
+  if (!apiKey) throw new UserError('Gemini is not configured. Set a server key with the private key form in this panel, or configure `GEMINI_API_KEY` privately.');
   if (typeof fetchImpl !== 'function') throw new UserError('This runtime does not provide fetch; run the bot with Node.js 22 or newer.');
   if (String(idea || '').trim().length < 10 || String(idea).length > 1200) throw new UserError('Describe the server idea in 10–1200 characters.');
   if (!SCOPES.some(item => item.id === scope)) throw new UserError('Choose channels, roles, or both.');
@@ -279,7 +350,7 @@ async function generateServerTemplate({ idea, audience = '', guildName = '', sco
   }
   if (!response.ok) {
     const status = response.status;
-    if (status === 401 || status === 403) throw new UserError('Gemini rejected the API key. Check `GEMINI_API_KEY` in your private environment settings.');
+    if (status === 401 || status === 403) throw new UserError('Gemini rejected the API key. Re-enter the server key in this panel or check the private `GEMINI_API_KEY` environment setting.');
     if (status === 429) throw new UserError('Gemini rate limit reached. Wait a little, or check the API quota and billing for this key.');
     if (status === 404) throw new UserError(`Gemini model \`${model}\` is unavailable for this API key. Choose another model in the panel.`);
     log.warn('Gemini API returned a non-success response', { status });
@@ -487,8 +558,18 @@ async function handleButton(interaction, parts) {
   const guild = interaction.guild;
   if (!guild) throw new UserError('The template builder only works inside a server.');
   assertAuthorized(interaction, guild);
+  if (action === 'key') {
+    await interaction.showModal(buildGeminiKeyModal(guild.id));
+    return;
+  }
+  if (action === 'clear-key') {
+    clearGeminiApiKey(guild.id);
+    const acknowledged = await ackComponent(interaction);
+    await finishReply(interaction, buildTemplatePanelCard(guild), { acknowledged });
+    return;
+  }
   if (action === 'generate') {
-    if (!config.geminiApiKey) throw new UserError('Gemini is not configured. Add `GEMINI_API_KEY` to Railway Variables or your private `.env`; never paste a key into Discord.');
+    if (!getGeminiApiKey(guild.id)) throw new UserError('Set a Gemini key with the panel’s “Set Gemini Key” button, or configure `GEMINI_API_KEY` privately.');
     await interaction.showModal(buildGenerateModal(guild.id));
     return;
   }
@@ -532,6 +613,17 @@ async function handleModal(interaction, parts) {
   const guild = interaction.guild;
   if (!guild || parts?.rest?.[0] !== guild.id) throw new UserError('This template form belongs to a different server.');
   assertAuthorized(interaction, guild);
+  if (parts?.action === 'key-modal') {
+    const apiKey = interaction.fields.getTextInputValue('api-key').trim();
+    setGeminiApiKey(guild.id, apiKey);
+    await interaction.reply(payloadFromCard(card({
+      type: 'success', title: 'Docke Saved Gemini Key', icon: 'safe', iconGuild: guild.id,
+      body: '> The server key was saved encrypted. It is hidden from this reply and will not be printed in future panels.',
+      timestamp: true,
+    }), { ephemeral: true }));
+    return;
+  }
+  if (parts?.action !== 'modal') throw new UserError('That template form is no longer available.');
   const idea = interaction.fields.getTextInputValue('idea').trim();
   const audience = interaction.fields.getTextInputValue('audience').trim();
   const serverName = interaction.fields.getTextInputValue('server-name').trim() || guild.name;
@@ -539,7 +631,7 @@ async function handleModal(interaction, parts) {
   const model = getModel(guild.id);
   await interaction.reply(payloadFromCard(buildGeneratingCard(guild, model), { ephemeral: true }));
   try {
-    const draft = await generateServerTemplate({ idea, audience, guildName: serverName, scope, model });
+    const draft = await generateServerTemplate({ idea, audience, guildName: serverName, scope, model, apiKey: getGeminiApiKey(guild.id) });
     draft.createdBy = interaction.user.id;
     draft.guildId = guild.id;
     setDraft(guild.id, draft);
@@ -560,6 +652,7 @@ registerNamespace('template', {
 module.exports = {
   MODELS,
   SCOPES,
+  TEMPLATE_GEMINI_KEY,
   MAX_CHANNELS,
   MAX_ROLES,
   isAuthorized,
@@ -568,8 +661,15 @@ module.exports = {
   getScope,
   getDraft,
   setDraft,
+  getGeminiApiKey,
+  setGeminiApiKey,
+  clearGeminiApiKey,
+  getGeminiKeyStatus,
+  encryptGeminiKey,
+  decryptGeminiKey,
   buildTemplatePanelCard,
   buildGenerateModal,
+  buildGeminiKeyModal,
   parseJsonResponse,
   parseGeminiPayload,
   normalizeTemplate,

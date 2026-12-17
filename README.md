@@ -199,7 +199,7 @@ Set these in Railway **Variables** (or a local `.env` copied from `.env.example`
 | `DISCORD_TOKEN` | Yes | Bot token from the Developer Portal. |
 | `PREFIX` | No | Command prefix. Default `.`. |
 | `OWNER_ID` | No | Your Discord user ID; bypasses command cooldowns and owns the `.partner` controls. |
-| `GEMINI_API_KEY` | No | Google Gemini API key for `.templete`; set it privately in Railway Variables or `.env`, never in Discord. |
+| `GEMINI_API_KEY` | No | Optional global fallback for `.templete`; set privately in Railway Variables or `.env`. A server owner can instead save a per-server key through the private panel form. |
 | `GEMINI_MODEL` | No | Default Gemini model for `.templete` (default `gemini-2.5-flash`; per-server panel selection can override it). |
 | `SIGHTENGINE_API_USER` | No | Sightengine API user from https://dashboard.sightengine.com/api-credentials. Empty disables image moderation. |
 | `SIGHTENGINE_API_SECRET` | No | Sightengine API secret. Required together with `SIGHTENGINE_API_USER`. |
@@ -279,7 +279,7 @@ Runs offline checks for parsing, Components V2 limits, the unified card accent c
 - **`.templete` / `.template`**: a server-owner / bot-owner Components V2 panel for turning a server idea into a proposed server layout. The modal keeps the idea private in Discord; it is sent to Google Gemini for generation, and the result is shown privately as a preview before anything changes.
 - **Model choices**: select Gemini 2.5 Flash (recommended), Flash Lite, or Pro. A server can choose channels only, roles only, or both.
 - **Safe, explicit installation**: the owner must click the matching Install button after reviewing the preview. The bot creates only missing categories/channels/roles, never deletes or edits existing items, uses normal channel permission defaults, and creates roles with **no permissions**. Installation needs **Manage Channels** and/or **Manage Roles** for the chosen scope.
-- **Credentials**: configure `GEMINI_API_KEY` in Railway Variables or a private `.env`; never paste it into chat. The key is not stored in guild settings or logged. Set optional `GEMINI_MODEL` for the default model.
+- **Credentials**: server owners can set a server-specific Gemini key using the private Textbox modal opened from the Components V2 panel. After submission, the modal closes and the key is never displayed in the panel or reply. The key is AES-256-GCM encrypted in SQLite using a key derived from the bot token; rotating `DISCORD_TOKEN` means the Gemini key must be entered again. A persistent `/data` Volume retains this encrypted value. `GEMINI_API_KEY` in Railway Variables or `.env` remains an optional global fallback; keys are never logged or shown in public messages. Set optional `GEMINI_MODEL` for the default model.
 - **Persistent drafts and server settings**: templates are stored in the SQLite settings table. For Railway, attach a persistent Volume mounted at `/data`; without a volume, deployment restarts can reset every SQLite-backed setting and saved template. `.botinfo` now distinguishes memory-only/local SQLite from a database path under `/data`, and production startup warns when the database is not under `/data`.
 - **Version label**: `Docke v2.2` in card footers and `.botinfo`.
 
