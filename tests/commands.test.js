@@ -348,6 +348,19 @@ async function main() {
     assert.ok(!settings.getMonitoredMembers(guild.id).some(record => record.memberId === target.id));
   });
 
+  await run('templete command is owner-authorized and replies with a Components V2 panel', async () => {
+    const guild = makeGuild({ id: 'g-templete' });
+    const cmd = commands.getCommand('templete');
+    assert.ok(cmd, 'the requested .templete spelling is registered');
+    const owner = makeCtx(cmd, '', guild);
+    await cmd.execute(owner);
+    const panel = assertValidCardPayload(owner.payloads[0]);
+    assert.ok(JSON.stringify(panel).includes('template:generate'));
+    assert.ok(JSON.stringify(panel).includes('Google Gemini'));
+    const outsider = makeCtx(cmd, '', guild, { member: { id: 'stranger', user: { id: 'stranger' } } });
+    await assert.rejects(() => cmd.execute(outsider), /server owner.*bot owner/i);
+  });
+
   await run('v2.0 role and verification commands configure and post menus', async () => {
     const guild = makeGuild({ id: 'g-v20-setup' });
     const posted = [];

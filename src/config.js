@@ -36,6 +36,8 @@ const config = {
   token: envString('DISCORD_TOKEN'),
   prefix: envString('PREFIX', '.'),
   ownerId: envString('OWNER_ID'),
+  geminiApiKey: envString('GEMINI_API_KEY'),
+  geminiModel: envString('GEMINI_MODEL', 'gemini-2.5-flash'),
   sightengineUser: envString('SIGHTENGINE_API_USER'),
   sightengineSecret: envString('SIGHTENGINE_API_SECRET'),
   sightengineModel: envString('SIGHTENGINE_MODEL', 'nudity-2.1'),
