@@ -31,17 +31,20 @@ function iconCounts() {
 /** v1.7: database state (connected + file size when available). */
 function databaseInfo() {
   try {
+    const status = typeof db.getDatabaseStatus === 'function' ? db.getDatabaseStatus() : null;
     const handle = typeof db.getDatabase === 'function' ? db.getDatabase() : null;
     if (!handle) return 'Not initialised';
+    if (status && !status.persistent) return 'Memory only — resets on restart';
     let sizeKb = null;
     try {
       const fs = require('node:fs');
-      const dbPath = db.resolveDatabasePath(config);
+      const dbPath = status?.path || db.resolveDatabasePath(config);
       if (dbPath && fs.existsSync(dbPath)) sizeKb = Math.round(fs.statSync(dbPath).size / 1024);
     } catch {
       sizeKb = null;
     }
-    return sizeKb === null ? 'Connected' : `Connected (${sizeKb} KB)`;
+    const location = status?.volumeLikely ? 'persistent volume' : 'local filesystem; may reset on redeploy';
+    return sizeKb === null ? `SQLite (${location})` : `SQLite (${sizeKb} KB · ${location})`;
   } catch {
     return 'Unavailable';
   }

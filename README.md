@@ -4,7 +4,7 @@ DockeDock is a prefix-command Discord system bot for a Deobfuscation community: 
 
 - **Prefix commands only**: default prefix `.` (configurable with `PREFIX`).
 - **Components V2 only**: every bot response is a V2 container with text displays, buttons and select menus. No classic embeds, no content messages.
-- **Branding**: every card uses one fixed Docke yellow accent `#FFD427` — no per-type colors, so the look stays consistent across the bot. The single custom Docke emoji appears only at the start of card titles, exactly once, and is omitted automatically if no emoji is available. **Titles never contain any other emoji** — the 3D Fluency icons are shown inside the description instead (each card type gets a default icon: `safe` for success, `deny` for error, `shield` for warning, `info` for info, and the thinking card shows a clock). Titles are verb-first: `Docke Warned Member`, `Docke Banned Member`, `Docke Locked Channel`, `Docke Sent Message`. Footer: `DockeDock System • Docke v2.1`.
+- **Branding**: every card uses one fixed Docke yellow accent `#FFD427` — no per-type colors, so the look stays consistent across the bot. The single custom Docke emoji appears only at the start of card titles, exactly once, and is omitted automatically if no emoji is available. **Titles never contain any other emoji** — the 3D Fluency icons are shown inside the description instead (each card type gets a default icon: `safe` for success, `deny` for error, `shield` for warning, `info` for info, and the thinking card shows a clock). Titles are verb-first: `Docke Warned Member`, `Docke Banned Member`, `Docke Locked Channel`, `Docke Sent Message`. Footer: `DockeDock System • Docke v2.2`.
 - **3D Fluency icons**: the bot ships **15 icons** in `assets/icons/` (from the icons8 *3D Fluency* style): `shield` (protection / banned members), `deny` (blocked / failed bans), `trash` (deleted messages), `stats` (reports), `safe` (clean / success), `megaphone` (announcements / `.say`), `crown` (server owner), `gear` (settings), `info` (information / help), `fun` (fun commands), `clock` (time / latency), `user` (members), `warning` (warnings), `lock` (channel locks) and `mute` (timeouts). On startup they are uploaded as **application emojis** named `DockeShield`, `DockeDeny`, `DockeTrash`, `DockeStats`, `DockeSafe`, `DockeMegaphone`, `DockeCrown`, `DockeGear`, `DockeInfo`, `DockeFun`, `DockeClock`, `DockeUser`, `DockeWarning`, `DockeLock` and `DockeMute` (reusing existing ones, with a guild upload fallback) and used inside card **descriptions** (never in titles). If an icon is unavailable it is simply omitted.
 - **Buttons**: every interactive button is **grey** (`ButtonStyle.Secondary`) — blue, green and red styles are ignored so the whole bot looks uniform. Link buttons keep the link style.
 - **Automatic Docke emoji**: on startup the bot looks for a `Docke` emoji. If none exists it uploads `assets/docke-emoji.png` as an **application emoji** (available in every server the bot is in). If application emojis are unavailable it uploads it into each server where it has **Manage Expressions** (including servers it joins later). No manual emoji upload is needed.
@@ -116,6 +116,7 @@ Aliases: `.poll`, `.vote`. One vote per member (picking another option replaces 
 | `.monit @member [@role]` | **Server owner or configured bot owner (`OWNER_ID`).** Monitor high-impact audit-log actions, ping the owner and remove guarded/high-risk roles when possible. An optional role is also guarded. |
 | `.monit list` / `.monit remove @member` / `.monit off` | View or manage the monitored-member watchlist. |
 | `.monit channel #channel` / `.monit channel off` | Configure a private alert channel that pings the server owner; owner DMs are also attempted. |
+| `.templete` (`.template`) | **Server owner or bot owner.** Opens a Components V2 Gemini builder panel. Describe your server privately in a modal, review the proposed layout, then choose to install channels only, roles only, or both. |
 
 `.monit` requires the bot to have **View Audit Log** and **Manage Roles**. It watches bot additions, bans, kicks, channel/role changes, permission overrides, webhooks, integrations, AutoMod, invite changes and bulk deletions. The server owner or the bot owner configured in `OWNER_ID` can configure it.
 
@@ -198,6 +199,8 @@ Set these in Railway **Variables** (or a local `.env` copied from `.env.example`
 | `DISCORD_TOKEN` | Yes | Bot token from the Developer Portal. |
 | `PREFIX` | No | Command prefix. Default `.`. |
 | `OWNER_ID` | No | Your Discord user ID; bypasses command cooldowns and owns the `.partner` controls. |
+| `GEMINI_API_KEY` | No | Google Gemini API key for `.templete`; set it privately in Railway Variables or `.env`, never in Discord. |
+| `GEMINI_MODEL` | No | Default Gemini model for `.templete` (default `gemini-2.5-flash`; per-server panel selection can override it). |
 | `SIGHTENGINE_API_USER` | No | Sightengine API user from https://dashboard.sightengine.com/api-credentials. Empty disables image moderation. |
 | `SIGHTENGINE_API_SECRET` | No | Sightengine API secret. Required together with `SIGHTENGINE_API_USER`. |
 | `SIGHTENGINE_MODEL` | No | Sightengine model. Default `nudity-2.1`. |
@@ -215,7 +218,7 @@ Never commit a real `.env` or token. `.gitignore` already excludes `.env` files 
 1. Push this repository to GitHub and create a new Railway project from the repo (or run `railway up`).
 2. Railway detects Node.js (`package.json`, Node 22 via `.node-version`). Builder Railpack, build command `npm install`, start command `npm start` (`node index.js`). Leave Root Directory, Custom Build Command and Custom Start Command empty.
 3. Optional: in the **Installation** / **Bot** settings, application emojis (`Application Emoji`) work automatically for bots — no extra toggle is needed. The bot uploads its Docke emoji itself, so you never need to add an emoji to your server by hand.
-4. Add a **Volume** mounted at `/data` so the SQLite database survives redeploys: right-click the project canvas -> **Add Volume** (or `Ctrl/Cmd+K` -> "volume") -> attach it to the DockeDock service -> mount path `/data`. The bot automatically writes `/data/dockedock.sqlite` when `/data` exists and is writable. **Without a volume every redeploy wipes settings, warnings, trusted invites/bots and protected resources.**
+4. Add a **Volume** mounted at `/data` so the SQLite database survives redeploys: right-click the project canvas -> **Add Volume** (or `Ctrl/Cmd+K` -> "volume") -> attach it to the DockeDock service -> mount path `/data`. The bot automatically writes `/data/dockedock.sqlite` when `/data` exists and is writable. **Without a volume every redeploy wipes settings, warnings, trusted invites/bots, protection settings and saved `.templete` previews.**
 5. Add `DISCORD_TOKEN` (and optionally the other variables above) under **Variables**.
 6. Do not generate a public domain or TCP proxy: the bot only makes outbound connections. Leave **Serverless / App Sleeping** off and **Healthcheck Path** empty.
 7. Deploy. The logs should show `SQLite database ready`, `Loaded ... commands`, `Logged in as ...` and `DockeDock is ready`.
@@ -265,11 +268,22 @@ SQLite tables: `settings` (per-guild configuration), `warnings`, `trusted_bots`,
 npm test
 ```
 
-Runs offline checks for parsing, Components V2 limits, the unified card accent color, title emoji behavior (Docke emoji only, icons in descriptions), the automatic application/guild emoji upload, the 3D Fluency icon set (15 assets, upload/reuse, icon-less fallback, usage across commands), the grey-button rule, the official-link placement, the Trap Room stats card and ban log, the failed-ban `Docke Failed` fallback, the `.say` modal/command/owner card (no picture, no link), presence rotation and the in-card thinking flow, invite validation, SQLite persistence (including `trap_stats` / `trap_log`), NSFW thresholds and URL safety, cleanup protection and deletion logic, command loading, role hierarchy rules, the dropdown-driven panels, the interaction acknowledgement / router safety net, the v1.9 giveaway/poll/reminder/snipe checks, v2.0 partnership records and @here/GitHub card, welcome/leave posting, self-role toggles and hierarchy guards, verification role changes and autoroles, plus v2.1 monitor configuration, audit-log response, guarded-role removal and owner alerts.
+Runs offline checks for parsing, Components V2 limits, the unified card accent color, title emoji behavior (Docke emoji only, icons in descriptions), the automatic application/guild emoji upload, the 3D Fluency icon set (15 assets, upload/reuse, icon-less fallback, usage across commands), the grey-button rule, the official-link placement, the Trap Room stats card and ban log, the failed-ban `Docke Failed` fallback, the `.say` modal/command/owner card (no picture, no link), presence rotation and the in-card thinking flow, invite validation, SQLite persistence (including `trap_stats` / `trap_log`), NSFW thresholds and URL safety, cleanup protection and deletion logic, command loading, role hierarchy rules, the dropdown-driven panels, the interaction acknowledgement / router safety net, the v1.9 giveaway/poll/reminder/snipe checks, v2.0 partnership records and @here/GitHub card, welcome/leave posting, self-role toggles and hierarchy guards, verification role changes and autoroles, v2.1 monitor configuration, audit-log response, guarded-role removal and owner alerts, plus v2.2 Gemini template JSON validation, safe scope-limited installation, owner controls, model selection, and persistence diagnostics.
 
 ## Version
 
-**Docke v2.1** — owner-controlled member security monitoring.
+**Docke v2.2** — Gemini-powered server template planning and reviewed installation.
+
+### v2.2 changes
+
+- **`.templete` / `.template`**: a server-owner / bot-owner Components V2 panel for turning a server idea into a proposed server layout. The modal keeps the idea private in Discord; it is sent to Google Gemini for generation, and the result is shown privately as a preview before anything changes.
+- **Model choices**: select Gemini 2.5 Flash (recommended), Flash Lite, or Pro. A server can choose channels only, roles only, or both.
+- **Safe, explicit installation**: the owner must click the matching Install button after reviewing the preview. The bot creates only missing categories/channels/roles, never deletes or edits existing items, uses normal channel permission defaults, and creates roles with **no permissions**. Installation needs **Manage Channels** and/or **Manage Roles** for the chosen scope.
+- **Credentials**: configure `GEMINI_API_KEY` in Railway Variables or a private `.env`; never paste it into chat. The key is not stored in guild settings or logged. Set optional `GEMINI_MODEL` for the default model.
+- **Persistent drafts and server settings**: templates are stored in the SQLite settings table. For Railway, attach a persistent Volume mounted at `/data`; without a volume, deployment restarts can reset every SQLite-backed setting and saved template. `.botinfo` now distinguishes memory-only/local SQLite from a database path under `/data`, and production startup warns when the database is not under `/data`.
+- **Version label**: `Docke v2.2` in card footers and `.botinfo`.
+
+**Docke v2.1** — released on GitHub as the `v2.1` tag/release: owner-controlled member security monitoring.
 
 ### v2.1 changes
 

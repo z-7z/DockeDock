@@ -64,6 +64,7 @@ function createMemoryStore() {
 
   return {
     persistent: false,
+    dbPath: null,
     getSetting(guildId, key, fallback = null) {
       const row = settings.get(guildId);
       if (!row || !(key in row)) return fallback;
@@ -1310,7 +1311,11 @@ function initDatabase(config) {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
     const db = new Database(dbPath, { timeout: 5000 });
     store = new SqliteStore(db);
+    store.dbPath = dbPath;
     log.info('SQLite database ready', { path: dbPath });
+    if (config?.nodeEnv === 'production' && !dbPath.startsWith('/data/')) {
+      log.warn('SQLite is not under /data. If your hosting filesystem is ephemeral, settings and server templates will be lost on redeploy; attach a persistent volume at /data or set DATABASE_PATH to its mount.');
+    }
     return store;
   } catch (error) {
     log.error('SQLite unavailable, falling back to in-memory storage (data will not persist)', error);
@@ -1324,6 +1329,16 @@ function getDatabase() {
     throw new Error('Database has not been initialised. Call initDatabase() first.');
   }
   return store;
+}
+
+function getDatabaseStatus() {
+  if (!store) return { initialized: false, persistent: false, path: null };
+  return {
+    initialized: true,
+    persistent: Boolean(store.persistent),
+    path: store.dbPath || null,
+    volumeLikely: typeof store.dbPath === 'string' && store.dbPath.startsWith('/data/'),
+  };
 }
 
 function closeDatabase() {
@@ -1620,6 +1635,7 @@ function removePartner(id) {
 module.exports = {
   initDatabase,
   getDatabase,
+  getDatabaseStatus,
   closeDatabase,
   safeDb,
   resolveDatabasePath,
