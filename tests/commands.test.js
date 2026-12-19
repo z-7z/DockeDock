@@ -605,6 +605,64 @@ async function main() {
     assert.strictEqual(ctx.payloads.length, 0, 'removed command must not start cleanup');
   });
 
+  await run('fast game activates then awards the first valid button press', async () => {
+    const fast = require('../src/systems/fast');
+    fast._internal.resetGames();
+    const guild = makeGuild({ id: 'g-fast' });
+    const cmd = commands.getCommand('fast');
+    const ctx = makeCtx(cmd, '', guild);
+    let editedPayload;
+    ctx.reply = async card => {
+      ctx.payloads.push({ json: require('../src/utils/ui').payloadFromCard(card) });
+      return { id: 'fast-message', edit: async payload => { editedPayload = payload; } };
+    };
+    await cmd.execute(ctx);
+    const sessionId = JSON.stringify(ctx.payloads[0].json).match(/fast:press:([a-f0-9]+)/i)?.[1];
+    assert.ok(sessionId, 'game should include a disabled reaction button');
+    const game = fast.getGame(sessionId);
+    assert.strictEqual(game.state, 'countdown');
+    await fast._internal.activateGame(sessionId);
+    assert.strictEqual(game.state, 'active');
+    assert.ok(editedPayload, 'button becomes active after the countdown');
+
+    let winnerPayload;
+    await fast._internal.handleButton({
+      guildId: game.guildId,
+      channelId: game.channelId,
+      message: { id: 'fast-message' },
+      user: { id: 'first', username: 'First', bot: false },
+      update: async payload => { winnerPayload = payload; },
+    }, { action: 'press', rest: [sessionId] });
+    assert.strictEqual(game.state, 'won');
+    assert.ok(JSON.stringify(winnerPayload).includes('First'));
+    await assert.rejects(() => fast._internal.handleButton({
+      guildId: game.guildId, channelId: game.channelId, message: { id: 'fast-message' },
+      user: { id: 'second', username: 'Second', bot: false }, update: async () => {},
+    }, { action: 'press', rest: [sessionId] }), /ended|finished|no longer/i);
+    fast._internal.resetGames();
+  });
+
+  await run('servers command owner-only DMs a paginated list without exposing names in channel', async () => {
+    const guild = makeGuild({ id: 'g-servers' });
+    const cmd = commands.getCommand('servers');
+    const ctx = makeCtx(cmd, '', guild);
+    ctx.client.guilds.cache = new Map(Array.from({ length: 12 }, (_, index) => [
+      `server-${index}`,
+      { id: `server-${index}`, name: `Server ${index}`, memberCount: 10 + index },
+    ]));
+    let dmPayload;
+    ctx.author.send = async payload => { dmPayload = payload; };
+    await cmd.execute(ctx);
+    assert.ok(JSON.stringify(dmPayload).includes('12 servers'));
+    assert.ok(JSON.stringify(dmPayload).includes('Page **1/2**'));
+    assert.strictEqual(ctx.payloads.length, 1);
+    assert.ok(!JSON.stringify(ctx.payloads[0].json).includes('Server 0'), 'guild names stay in the owner DM');
+
+    const outsider = makeCtx(cmd, '', guild);
+    outsider.author.id = 'not-owner';
+    await assert.rejects(() => cmd.execute(outsider), /bot owner/i);
+  });
+
   closeDatabase();
   console.log(`\n${failed === 0 ? 'All command execution checks passed' : `${failed} check(s) failed`}\n`);
   if (failed > 0) process.exitCode = 1;
