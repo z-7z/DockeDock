@@ -65,7 +65,7 @@ DockeDock is a prefix-command Discord system bot for a Deobfuscation community: 
 
 `.infouser [@user]`, `.infoserver`, `.avatar [@user]`, `.servericon`, `.membercount`, `.botinfo`, `.uptime`, `.ping`, `.prefix`, `.roleinfo @role`, `.channelinfo [channel]`, `.banner [@user|server]`.
 
-`.servers [page]` is bot-owner-only: it privately DMs a paginated list of the guilds DockeDock has joined, including the current count. Server names and IDs are not posted in the command channel.
+`.servers [page]` is bot-owner-only: it privately DMs a paginated list of the guilds DockeDock has joined, including the current count and available invite links. Server names, IDs and links are not posted in the command channel. It reuses vanity/existing invites when available; otherwise it creates a 24-hour invite in a public channel if the bot has **Create Instant Invite** there. Servers where the bot cannot get an invite are still listed as unavailable.
 
 ### Utility
 
@@ -272,9 +272,16 @@ SQLite tables: `settings` (per-guild configuration), `warnings`, `trusted_bots`,
 npm test
 ```
 
-Runs offline checks for parsing, Components V2 limits, the unified card accent color, title emoji behavior (Docke emoji only, icons in descriptions), the automatic application/guild emoji upload, the 3D Fluency icon set (15 assets, upload/reuse, icon-less fallback, usage across commands), the grey-button rule, the official-link placement, the Trap Room stats card and ban log, the failed-ban `Docke Failed` fallback, the `.say` modal/command/owner card (no picture, no link), presence rotation and the in-card thinking flow, invite validation, SQLite persistence (including `trap_stats` / `trap_log`), NSFW thresholds and URL safety, cleanup protection and deletion logic, command loading, role hierarchy rules, the dropdown-driven panels, the interaction acknowledgement / router safety net, the v1.9 giveaway/poll/reminder/snipe checks, v2.0 partnership records and @here/GitHub card, welcome/leave posting, self-role toggles and hierarchy guards, verification role changes and autoroles, v2.1 monitor configuration, audit-log response, guarded-role removal and owner alerts, plus v2.2 Gemini template JSON validation, safe scope-limited installation, owner controls, persistence diagnostics, v2.2.1 live Gemini model discovery, v2.2.2 service retries, `.kill` cleanup permission checks and the removed Ban All option, the reaction-race game lifecycle, and owner-only private server-list paging.
+Runs offline checks for parsing, Components V2 limits, the unified card accent color, title emoji behavior (Docke emoji only, icons in descriptions), the automatic application/guild emoji upload, the 3D Fluency icon set (15 assets, upload/reuse, icon-less fallback, usage across commands), the grey-button rule, the official-link placement, the Trap Room stats card and ban log, the failed-ban `Docke Failed` fallback, the `.say` modal/command/owner card (no picture, no link), presence rotation and the in-card thinking flow, invite validation, SQLite persistence (including `trap_stats` / `trap_log`), NSFW thresholds and URL safety, cleanup protection and deletion logic, command loading, role hierarchy rules, the dropdown-driven panels, the interaction acknowledgement / router safety net, the v1.9 giveaway/poll/reminder/snipe checks, v2.0 partnership records and @here/GitHub card, welcome/leave posting, self-role toggles and hierarchy guards, verification role changes and autoroles, v2.1 monitor configuration, audit-log response, guarded-role removal and owner alerts, plus v2.2 Gemini template JSON validation, safe scope-limited installation, owner controls, persistence diagnostics, v2.2.1 live Gemini model discovery, v2.2.2 service retries, `.kill` cleanup permission checks and the removed Ban All option, the reaction-race game lifecycle, owner-only private server-list paging, and available invite-link discovery/generation.
 
 ## Version
+
+**Docke v2.4.2** — server-list pages now include available invite links.
+
+### v2.4.2 changes
+
+- **`.servers [page]`**: adds vanity/existing invite links where accessible, or generates a 24-hour invite in a public channel when the bot has **Create Instant Invite** permission. If invite permissions are unavailable, the server still appears without a link. The list remains bot-owner-only and is delivered by DM.
+- **Version label**: `Docke v2.4.2` in card footers and `.botinfo`.
 
 **Docke v2.4.1** — removed the `.kill banall` bulk-ban option.
 

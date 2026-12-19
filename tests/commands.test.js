@@ -646,15 +646,35 @@ async function main() {
     const guild = makeGuild({ id: 'g-servers' });
     const cmd = commands.getCommand('servers');
     const ctx = makeCtx(cmd, '', guild);
-    ctx.client.guilds.cache = new Map(Array.from({ length: 12 }, (_, index) => [
-      `server-${index}`,
-      { id: `server-${index}`, name: `Server ${index}`, memberCount: 10 + index },
-    ]));
+    const guilds = Array.from({ length: 12 }, (_, index) => ({
+      id: `server-${index}`, name: `Server ${index}`, memberCount: 10 + index,
+    }));
+    guilds[0].vanityURLCode = 'public-vanity';
+    const { PermissionFlagsBits } = require('discord.js');
+    guilds[1].members = { me: { permissions: { has: () => false } } };
+    guilds[1].roles = { everyone: { id: 'everyone-server-1' } };
+    guilds[1].channels = { cache: new Map([['public-channel', {
+      permissionsFor: subject => ({ has: flag => (
+        subject === guilds[1].members.me
+          ? flag === PermissionFlagsBits.CreateInstantInvite
+          : flag === PermissionFlagsBits.ViewChannel
+      ) }),
+      createInvite: async options => {
+        assert.deepStrictEqual(options, { maxAge: 86400, maxUses: 0, unique: false });
+        return { code: 'generated-one-day', expiresTimestamp: Date.now() + 86400000 };
+      },
+    }]]) };
+    ctx.client.guilds.cache = new Map(guilds.map(guild => [guild.id, guild]));
     let dmPayload;
     ctx.author.send = async payload => { dmPayload = payload; };
     await cmd.execute(ctx);
-    assert.ok(JSON.stringify(dmPayload).includes('12 servers'));
-    assert.ok(JSON.stringify(dmPayload).includes('Page **1/2**'));
+    const dmText = JSON.stringify(dmPayload);
+    assert.ok(dmText.includes('12 servers'));
+    assert.ok(dmText.includes('Page **1/2**'));
+    assert.ok(dmText.includes('https://discord.gg/public-vanity'), 'vanity links are included');
+    assert.ok(dmText.includes('https://discord.gg/generated-one-day'), 'the command can generate a short-lived invite');
+    assert.ok(dmText.includes('expires in 24h'));
+    assert.ok(dmText.includes('Invite unavailable'), 'servers without invite permissions are still listed');
     assert.strictEqual(ctx.payloads.length, 1);
     assert.ok(!JSON.stringify(ctx.payloads[0].json).includes('Server 0'), 'guild names stay in the owner DM');
 
