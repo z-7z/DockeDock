@@ -457,6 +457,31 @@ async function main() {
     );
   });
 
+  await test('kill ban-all plan protects owner, bot and executor while including bot accounts', async () => {
+    const banAll = require('../src/systems/banAll');
+    const guild = { id: 'guild-ban-all', ownerId: 'server-owner', members: { me: { id: 'bot-self' } } };
+    const members = [
+      { id: 'server-owner', bannable: true, user: { bot: false } },
+      { id: 'bot-self', bannable: true, user: { bot: true } },
+      { id: 'moderator', bannable: true, user: { bot: false } },
+      { id: 'fake-bot', bannable: true, user: { bot: true } },
+      { id: 'protected-role', bannable: false, user: { bot: false } },
+    ];
+    const plan = banAll.planBanTargets(guild, members, 'moderator', 'bot-self');
+    assert.deepStrictEqual(plan.targets.map(member => member.id), ['fake-bot']);
+    assert.strictEqual(plan.protectedCount, 3);
+    assert.strictEqual(plan.unmanageableCount, 1);
+    assert.strictEqual(banAll.makeConfirmationPhrase(1), 'BAN ALL 1 MEMBERS');
+    const preview = banAll.buildPreviewCard(guild, {
+      id: 'session-test', targets: plan.targets, protectedCount: plan.protectedCount,
+      unmanageableCount: plan.unmanageableCount, confirmationPhrase: banAll.makeConfirmationPhrase(1),
+      executorUser: { id: 'moderator', username: 'Moderator', tag: 'Moderator#0001' },
+    }).toJSON();
+    assert.ok(JSON.stringify(preview).includes('irreversible'));
+    assert.ok(JSON.stringify(preview).includes('BAN ALL 1 MEMBERS'));
+    assert.ok(ui.validateCard(preview).componentsOk);
+  });
+
   await test('cleanup completion card reports deleted/failed/skipped accurately', async () => {
     const cleanup = require('../src/systems/cleanup');
     const built = cleanup._internal.renderCompletionCard({
@@ -576,7 +601,7 @@ async function main() {
     const json = ui.card({ type: 'info', title: 'Docke Help', body: 'Body', timestamp: true }).toJSON();
     const text = JSON.stringify(json);
     assert.ok(text.includes('DockeDock System'), 'footer brand missing');
-    assert.ok(text.includes('Docke v2.2'), 'version label missing from footer');
+    assert.ok(text.includes('Docke v2.3'), 'version label missing from footer');
     const titleNode = json.components[0];
     const title = titleNode.content || titleNode.components?.[0]?.content || '';
     assert.ok(title.startsWith('## '), 'title must be a heading');
@@ -625,7 +650,7 @@ async function main() {
     assert.strictEqual(json.components[1].spacing, 2, 'the header divider must use Large spacing');
     const check = ui.validateCard(json);
     assert.ok(check.componentsOk && check.textOk);
-    assert.ok(JSON.stringify(json).includes('Docke v2.2'));
+    assert.ok(JSON.stringify(json).includes('Docke v2.3'));
   });
 
   await test('v1.2 subtitle option renders a small header line under the title', async () => {
@@ -2892,7 +2917,7 @@ async function main() {
     assert.ok(helpText.includes('`.delwarns`') || helpText.includes('delwarns'), 'aliases must be listed for commands that have them');
     const botinfoText = await runCommand('botinfo');
     assert.ok(botinfoText.includes('Version'), 'botinfo must show the version');
-    assert.ok(botinfoText.includes('Docke v2.2'), 'botinfo must show the current version label');
+    assert.ok(botinfoText.includes('Docke v2.3'), 'botinfo must show the current version label');
     assert.ok(botinfoText.includes('Memory'), 'botinfo must show memory usage');
     assert.ok(botinfoText.includes('Icons'), 'botinfo must show the icon count');
     assert.ok(botinfoText.includes('Database'), 'botinfo must show the database state');
