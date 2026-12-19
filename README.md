@@ -4,7 +4,7 @@ DockeDock is a prefix-command Discord system bot for a Deobfuscation community: 
 
 - **Prefix commands only**: default prefix `.` (configurable with `PREFIX`).
 - **Components V2 only**: every bot response is a V2 container with text displays, buttons and select menus. No classic embeds, no content messages.
-- **Branding**: every card uses one fixed Docke yellow accent `#FFD427` — no per-type colors, so the look stays consistent across the bot. The single custom Docke emoji appears only at the start of card titles, exactly once, and is omitted automatically if no emoji is available. **Titles never contain any other emoji** — the 3D Fluency icons are shown inside the description instead (each card type gets a default icon: `safe` for success, `deny` for error, `shield` for warning, `info` for info, and the thinking card shows a clock). Titles are verb-first: `Docke Warned Member`, `Docke Banned Member`, `Docke Locked Channel`, `Docke Sent Message`. Footer: `DockeDock System • Docke v2.2`.
+- **Branding**: every card uses one fixed Docke yellow accent `#FFD427` — no per-type colors, so the look stays consistent across the bot. The single custom Docke emoji appears only at the start of card titles, exactly once, and is omitted automatically if no emoji is available. **Titles never contain any other emoji** — the 3D Fluency icons are shown inside the description instead (each card type gets a default icon: `safe` for success, `deny` for error, `shield` for warning, `info` for info, and the thinking card shows a clock). Titles are verb-first: `Docke Warned Member`, `Docke Banned Member`, `Docke Locked Channel`, `Docke Sent Message`. Footer: `DockeDock System • Docke v2.4`.
 - **3D Fluency icons**: the bot ships **15 icons** in `assets/icons/` (from the icons8 *3D Fluency* style): `shield` (protection / banned members), `deny` (blocked / failed bans), `trash` (deleted messages), `stats` (reports), `safe` (clean / success), `megaphone` (announcements / `.say`), `crown` (server owner), `gear` (settings), `info` (information / help), `fun` (fun commands), `clock` (time / latency), `user` (members), `warning` (warnings), `lock` (channel locks) and `mute` (timeouts). On startup they are uploaded as **application emojis** named `DockeShield`, `DockeDeny`, `DockeTrash`, `DockeStats`, `DockeSafe`, `DockeMegaphone`, `DockeCrown`, `DockeGear`, `DockeInfo`, `DockeFun`, `DockeClock`, `DockeUser`, `DockeWarning`, `DockeLock` and `DockeMute` (reusing existing ones, with a guild upload fallback) and used inside card **descriptions** (never in titles). If an icon is unavailable it is simply omitted.
 - **Buttons**: every interactive button is **grey** (`ButtonStyle.Secondary`) — blue, green and red styles are ignored so the whole bot looks uniform. Link buttons keep the link style.
 - **Automatic Docke emoji**: on startup the bot looks for a `Docke` emoji. If none exists it uploads `assets/docke-emoji.png` as an **application emoji** (available in every server the bot is in). If application emojis are unavailable it uploads it into each server where it has **Manage Expressions** (including servers it joins later). No manual emoji upload is needed.
@@ -106,7 +106,8 @@ Aliases: `.poll`, `.vote`. One vote per member (picking another option replaces 
 | --- | --- |
 | `.setlogs #channel` | Set the moderation log channel. |
 | `.protect <list|add|remove> <type> <resource>` | Protect channels, roles, emojis and stickers from `.kill`. |
-| `.kill` | Controlled cleanup flow with select menus, previews and typed confirmation. |
+| `.kill` | Administrator-only controlled cleanup flow with previews and typed confirmation. |
+| `.kill banall` | Requires **Ban Members** (not Administrator). Shows a target count and requires typing an exact, count-specific confirmation before banning targetable members and bots. Protects the server owner, bot, invoker, configured bot owner, and members above the bot role. |
 | `.say [#channel]` | **Administrator only.** Speak on behalf of the server owner: opens a Docke Say panel with a **channel picker** (text/announcement channels), the **Write Owner Message** button opens a two-textbox modal (**Title** + **Description**) and the submitted card is posted in the picked channel with the owner's name (no picture) and a megaphone/crown icon. |
 | `.welcome [#channel] <message>` | Set the welcome channel and message posted when a human member joins (placeholders `{user}`, `{name}`, `{server}`, `{count}`; includes the member avatar). `.welcome status`, `.welcome test`, `.welcome off`. **Manage Server**. |
 | `.leave [#channel] <message>` | Set a leave channel/message with the same placeholders; leave messages never ping the departed member. `.leave status`, `.leave test`, `.leave off`. **Manage Server**. |
@@ -145,7 +146,7 @@ Temporary bans are stored in SQLite (`temp_bans` table) and survive bot restarts
 
 ## `.kill` cleanup flow
 
-`.kill` requires Administrator and is the only destructive bulk command. It never deletes anything until the final confirmation:
+`.kill` cleanup requires Administrator. It never deletes anything until the final confirmation:
 
 1. Choose a resource type: **Rooms**, **Categories**, **Roles**, or **Emojis & Stickers**.
 2. Choose a mode: **Select Specific** or **Delete All**.
@@ -155,6 +156,10 @@ Temporary bans are stored in SQLite (`temp_bans` table) and survive bot restarts
    - **Select Specific**: press `Confirm Delete`.
    - **Delete All**: press `Confirm Delete`, then type the exact phrase in the modal (`DELETE ALL ROOMS`, `DELETE ALL CATEGORIES`, `DELETE ALL ROLES`, `DELETE ALL EMOJIS`, or the `... AND CHILDREN` / `... AND STICKERS` variants).
 6. Results report what was actually deleted, failed and skipped. Confirmation windows expire after 2 minutes and panels after 3 minutes; `Cancel` works at every stage.
+
+### `.kill banall` — Ban All Members
+
+`.kill banall` is separate from cleanup and requires **Ban Members** from the invoker and the bot; Administrator is not required. It fetches the full member list, previews how many targetable members (including bots) would be banned and how many are protected/skipped, then asks the invoker to type an exact phrase containing the target count. The review expires after 2 minutes. Before execution, the bot refreshes the member list and cancels if the set of targetable accounts changed. The server owner, bot, command invoker and configured bot owner are excluded; members the bot cannot ban due to role hierarchy are skipped. Bans run sequentially and the progress panel reports banned/failed counts. **This permanently bans every other targetable member, including legitimate people and bots.**
 
 ## `.giveaway` — giveaways
 
@@ -268,9 +273,17 @@ SQLite tables: `settings` (per-guild configuration), `warnings`, `trusted_bots`,
 npm test
 ```
 
-Runs offline checks for parsing, Components V2 limits, the unified card accent color, title emoji behavior (Docke emoji only, icons in descriptions), the automatic application/guild emoji upload, the 3D Fluency icon set (15 assets, upload/reuse, icon-less fallback, usage across commands), the grey-button rule, the official-link placement, the Trap Room stats card and ban log, the failed-ban `Docke Failed` fallback, the `.say` modal/command/owner card (no picture, no link), presence rotation and the in-card thinking flow, invite validation, SQLite persistence (including `trap_stats` / `trap_log`), NSFW thresholds and URL safety, cleanup protection and deletion logic, command loading, role hierarchy rules, the dropdown-driven panels, the interaction acknowledgement / router safety net, the v1.9 giveaway/poll/reminder/snipe checks, v2.0 partnership records and @here/GitHub card, welcome/leave posting, self-role toggles and hierarchy guards, verification role changes and autoroles, v2.1 monitor configuration, audit-log response, guarded-role removal and owner alerts, plus v2.2 Gemini template JSON validation, safe scope-limited installation, owner controls, persistence diagnostics, v2.2.1 live model discovery for the configured Gemini key, and v2.2.2 automatic retries for Gemini service outages.
+Runs offline checks for parsing, Components V2 limits, the unified card accent color, title emoji behavior (Docke emoji only, icons in descriptions), the automatic application/guild emoji upload, the 3D Fluency icon set (15 assets, upload/reuse, icon-less fallback, usage across commands), the grey-button rule, the official-link placement, the Trap Room stats card and ban log, the failed-ban `Docke Failed` fallback, the `.say` modal/command/owner card (no picture, no link), presence rotation and the in-card thinking flow, invite validation, SQLite persistence (including `trap_stats` / `trap_log`), NSFW thresholds and URL safety, cleanup protection and deletion logic, command loading, role hierarchy rules, the dropdown-driven panels, the interaction acknowledgement / router safety net, the v1.9 giveaway/poll/reminder/snipe checks, v2.0 partnership records and @here/GitHub card, welcome/leave posting, self-role toggles and hierarchy guards, verification role changes and autoroles, v2.1 monitor configuration, audit-log response, guarded-role removal and owner alerts, plus v2.2 Gemini template JSON validation, safe scope-limited installation, owner controls, persistence diagnostics, v2.2.1 live Gemini model discovery, v2.2.2 service retries, and v2.4 Ban All confirmation and permission checks.
 
 ## Version
+
+**Docke v2.4** — guarded bulk-ban workflow added to `.kill`.
+
+### v2.4 changes
+
+- **`.kill banall`**: users with only **Ban Members** can start a preview; an exact count-specific phrase in a private modal is required before execution. The command includes bots, protects the server owner, invoker, bot and configured bot owner, skips unmanageable members, refreshes targets before banning, and reports progress.
+- **Existing `.kill` cleanup**: still requires **Administrator** and retains its typed delete confirmations.
+- **Version label**: `Docke v2.4` in card footers and `.botinfo`.
 
 **Docke v2.2** — Gemini-powered server template planning and reviewed installation.
 
@@ -282,7 +295,7 @@ Runs offline checks for parsing, Components V2 limits, the unified card accent c
 - **Credentials**: server owners can set a server-specific Gemini key using the private Textbox modal opened from the Components V2 panel. After submission, the modal closes and the key is never displayed in the panel or reply. The key is AES-256-GCM encrypted in SQLite using a key derived from the bot token; rotating `DISCORD_TOKEN` means the Gemini key must be entered again. A persistent `/data` Volume retains this encrypted value. `GEMINI_API_KEY` in Railway Variables or `.env` remains an optional global fallback; keys are never logged or shown in public messages. Set optional `GEMINI_MODEL` for the default model.
 - **Persistent drafts and server settings**: templates are stored in the SQLite settings table. For Railway, attach a persistent Volume mounted at `/data`; without a volume, deployment restarts can reset every SQLite-backed setting and saved template. `.botinfo` now distinguishes memory-only/local SQLite from a database path under `/data`, and production startup warns when the database is not under `/data`.
 - **v2.2.1 model fix**: load the live catalog for the server key and choose a model listed for that key. Flash/Flash Lite models are prioritized, but free quota varies by Google account and region.
-- **v2.2.2 reliability fix**: Gemini 5xx/503 responses are retried with bounded backoff; if a model remains unavailable, Docke tries other models listed for the key before returning a clear temporary-outage message. The footer remains `Docke v2.2` for this release family.
+- **v2.2.2 reliability fix**: Gemini 5xx/503 responses are retried with bounded backoff; if a model remains unavailable, Docke tries other models listed for the key before returning a clear temporary-outage message. The footer for v2.2 releases was `Docke v2.2`.
 
 **Docke v2.1** — released on GitHub as the `v2.1` tag/release: owner-controlled member security monitoring.
 

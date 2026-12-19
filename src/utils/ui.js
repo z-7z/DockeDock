@@ -34,7 +34,7 @@ const { icon: getIconMark } = require('./icons');
 const DOCKE_EMOJI_ID = '1582400428161630248';
 const DOCKE_EMOJI = `<:Docke:${DOCKE_EMOJI_ID}>`;
 const FOOTER_BRAND = 'DockeDock System';
-const VERSION_LABEL = 'Docke v2.2';
+const VERSION_LABEL = 'Docke v2.4';
 
 // 0 = unknown, 1 = available, -1 = unavailable. Defaults to available so the
 // branded title is used until the bot positively knows the emoji is missing.

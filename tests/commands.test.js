@@ -594,7 +594,58 @@ async function main() {
     const cmd = commands.getCommand('kill');
     const ctx = makeCtx(cmd, '', guild);
     ctx.member.permissions = { has: () => false, toArray: () => [] };
-    await assert.rejects(() => cmd.execute(ctx), /administrators/i);
+    await assert.rejects(() => cmd.execute(ctx), /Administrator/i);
+  });
+
+  await run('kill banall requires Ban Members only and uses a typed exact confirmation', async () => {
+    const { PermissionFlagsBits } = require('discord.js');
+    const banAll = require('../src/systems/banAll');
+    const guild = makeGuild({ id: 'g-kill-banall', ownerId: 'server-owner' });
+    let banned = 0;
+    const members = new Map([
+      ['server-owner', { id: 'server-owner', bannable: true, user: { id: 'server-owner', bot: false } }],
+      ['bot1', { id: 'bot1', bannable: true, user: { id: 'bot1', bot: true } }],
+      ['moderator', { id: 'moderator', bannable: true, user: { id: 'moderator', bot: false } }],
+      ['fake-bot', { id: 'fake-bot', bannable: true, user: { id: 'fake-bot', bot: true }, ban: async () => { banned += 1; } }],
+    ]);
+    guild.members.fetch = async () => members;
+    const cmd = commands.getCommand('kill');
+    const ctx = makeCtx(cmd, 'banall', guild);
+    ctx.member.id = 'moderator';
+    ctx.member.user = { id: 'moderator', username: 'moderator', tag: 'moderator#0001', bot: false };
+    ctx.author = ctx.member.user;
+    ctx.member.permissions = { has: flag => flag === PermissionFlagsBits.BanMembers, toArray: () => ['BanMembers'] };
+    await cmd.execute(ctx);
+    assert.strictEqual(ctx.payloads.length, 1);
+    const preview = JSON.stringify(assertValidCardPayload(ctx.payloads[0]));
+    assert.ok(preview.includes('BAN ALL 1 MEMBERS'));
+    assert.ok(preview.includes('irreversible'));
+    const sessionId = preview.match(/banall:confirm:([a-f0-9-]+)/i)?.[1];
+    assert.ok(sessionId, 'preview includes its confirmation button');
+    const session = banAll.getSession(sessionId);
+    assert.strictEqual(session.targets.length, 1);
+
+    let modal;
+    await banAll._internal.handleButton({
+      guildId: guild.id,
+      user: { id: 'moderator' },
+      member: ctx.member,
+      showModal: async value => { modal = value; },
+    }, { action: 'confirm', rest: [sessionId] });
+    assert.ok(modal.toJSON().custom_id.includes(`banall:modal:${sessionId}`));
+    assert.strictEqual(banned, 0, 'opening the confirmation modal must not ban anyone');
+
+    const edits = [];
+    await banAll._internal.handleModal({
+      guildId: guild.id,
+      user: { id: 'moderator' },
+      member: ctx.member,
+      fields: { getTextInputValue: () => session.confirmationPhrase },
+      reply: async () => {},
+      editReply: async payload => edits.push(payload),
+    }, { action: 'modal', rest: [sessionId] });
+    assert.strictEqual(banned, 1, 'only the targetable fake bot was banned after exact confirmation');
+    assert.ok(edits.length >= 1);
   });
 
   closeDatabase();
