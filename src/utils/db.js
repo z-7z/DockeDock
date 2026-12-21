@@ -45,6 +45,7 @@ function createMemoryStore() {
   const tempBans = new Map();
   const trapStats = new Map();
   const trapLog = []; // { id, guildId, userId, username, action, detail, createdAt }
+  const fastStats = new Map(); // `${guildId}:${userId}` -> score row
   let trapLogSeq = 0;
   let warningSeq = 0;
   // v1.9: giveaways, polls and reminders.
@@ -241,6 +242,33 @@ function createMemoryStore() {
       for (let i = trapLog.length - 1; i >= 0; i -= 1) {
         if (trapLog[i].guild_id === guildId) trapLog.splice(i, 1);
       }
+    },
+    recordFastWin(guildId, userId, username, reactionMs) {
+      const key = pair(guildId, userId);
+      const current = fastStats.get(key) || {
+        guild_id: guildId, user_id: String(userId), username: '', wins: 0,
+        best_ms: null, total_ms: 0, last_played: 0,
+      };
+      const ms = Math.max(0, Math.floor(Number(reactionMs) || 0));
+      const row = {
+        ...current,
+        username: String(username || 'Unknown').slice(0, 100),
+        wins: current.wins + 1,
+        best_ms: current.best_ms === null ? ms : Math.min(current.best_ms, ms),
+        total_ms: current.total_ms + ms,
+        last_played: Date.now(),
+      };
+      fastStats.set(key, row);
+      return row;
+    },
+    getFastScore(guildId, userId) {
+      return fastStats.get(pair(guildId, userId)) || null;
+    },
+    listFastScores(guildId, limit = 10) {
+      return [...fastStats.values()]
+        .filter(row => row.guild_id === guildId)
+        .sort((a, b) => b.wins - a.wins || a.best_ms - b.best_ms)
+        .slice(0, Math.max(1, Number(limit) || 10));
     },
 
     // ------------------------------------------------ v1.9 giveaways
@@ -541,6 +569,18 @@ class SqliteStore {
         created_at INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS idx_trap_log_guild ON trap_log (guild_id, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS fast_scores (
+        guild_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        username TEXT NOT NULL,
+        wins INTEGER NOT NULL DEFAULT 0,
+        best_ms INTEGER,
+        total_ms INTEGER NOT NULL DEFAULT 0,
+        last_played INTEGER NOT NULL,
+        PRIMARY KEY (guild_id, user_id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_fast_scores_guild ON fast_scores (guild_id, wins DESC, best_ms ASC);
 
       CREATE TABLE IF NOT EXISTS giveaways (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -869,6 +909,31 @@ class SqliteStore {
 
   clearTrapLog(guildId) {
     this.db.prepare('DELETE FROM trap_log WHERE guild_id = ?').run(guildId);
+  }
+
+  recordFastWin(guildId, userId, username, reactionMs) {
+    const ms = Math.max(0, Math.floor(Number(reactionMs) || 0));
+    this.db.prepare(
+      `INSERT INTO fast_scores (guild_id, user_id, username, wins, best_ms, total_ms, last_played)
+       VALUES (?, ?, ?, 1, ?, ?, ?)
+       ON CONFLICT(guild_id, user_id) DO UPDATE SET
+         username = excluded.username,
+         wins = fast_scores.wins + 1,
+         best_ms = MIN(fast_scores.best_ms, excluded.best_ms),
+         total_ms = fast_scores.total_ms + excluded.total_ms,
+         last_played = excluded.last_played`,
+    ).run(guildId, String(userId), String(username || 'Unknown').slice(0, 100), ms, ms, Date.now());
+    return this.getFastScore(guildId, userId);
+  }
+
+  getFastScore(guildId, userId) {
+    return this.db.prepare('SELECT * FROM fast_scores WHERE guild_id = ? AND user_id = ?').get(guildId, String(userId)) || null;
+  }
+
+  listFastScores(guildId, limit = 10) {
+    return this.db.prepare(
+      'SELECT * FROM fast_scores WHERE guild_id = ? ORDER BY wins DESC, best_ms ASC LIMIT ?',
+    ).all(guildId, Math.max(1, Number(limit) || 10));
   }
 
   // --------------------------------------------------- v1.9 giveaways
@@ -1508,6 +1573,18 @@ function clearTrapLog(guildId) {
   );
 }
 
+function recordFastWin(guildId, userId, username, reactionMs) {
+  return safeDb(db => db.recordFastWin(guildId, userId, username, reactionMs), null);
+}
+
+function getFastScore(guildId, userId) {
+  return safeDb(db => db.getFastScore(guildId, userId), null);
+}
+
+function listFastScores(guildId, limit = 10) {
+  return safeDb(db => db.listFastScores(guildId, limit), []);
+}
+
 // ------------------------------------------------ v1.9 convenience wrappers
 
 function createGiveaway(guildId, entry) {
@@ -1669,6 +1746,9 @@ module.exports = {
   addTrapLog,
   listTrapLog,
   clearTrapLog,
+  recordFastWin,
+  getFastScore,
+  listFastScores,
   // v1.9
   createGiveaway,
   getGiveaway,

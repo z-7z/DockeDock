@@ -635,11 +635,33 @@ async function main() {
     }, { action: 'press', rest: [sessionId] });
     assert.strictEqual(game.state, 'won');
     assert.ok(JSON.stringify(winnerPayload).includes('First'));
+    const score = require('../src/utils/db').getFastScore(guild.id, 'first');
+    assert.strictEqual(score.wins, 1, 'winner stats persist to SQLite');
     await assert.rejects(() => fast._internal.handleButton({
       guildId: game.guildId, channelId: game.channelId, message: { id: 'fast-message' },
       user: { id: 'second', username: 'Second', bot: false }, update: async () => {},
     }, { action: 'press', rest: [sessionId] }), /ended|finished|no longer/i);
     fast._internal.resetGames();
+  });
+
+  await run('faststats shows the SQLite leaderboard saved by .fast', async () => {
+    const guild = makeGuild({ id: 'g-fast' });
+    const cmd = commands.getCommand('faststats');
+    const ctx = makeCtx(cmd, '', guild);
+    await cmd.execute(ctx);
+    const board = JSON.stringify(assertValidCardPayload(ctx.payloads[0]));
+    assert.ok(board.includes('First'));
+    assert.ok(board.includes('1 wins'));
+  });
+
+  await run('command pack text helpers encode and decode Morse correctly', async () => {
+    const guild = makeGuild({ id: 'g-text-tools' });
+    const morse = makeCtx(commands.getCommand('morse'), 'SOS', guild);
+    await commands.getCommand('morse').execute(morse);
+    assert.ok(JSON.stringify(assertValidCardPayload(morse.payloads[0])).includes('... --- ...'));
+    const unmorse = makeCtx(commands.getCommand('unmorse'), '... --- ...', guild);
+    await commands.getCommand('unmorse').execute(unmorse);
+    assert.ok(JSON.stringify(assertValidCardPayload(unmorse.payloads[0])).includes('SOS'));
   });
 
   await run('servers command owner-only DMs a paginated list without exposing names in channel', async () => {
