@@ -1,7 +1,7 @@
 {
   "name": "dockedock",
-  "version": "2.4.2",
-  "description": "DockeDock - a classic prefix-command Discord system bot for server management, moderation, protection, roles and controlled cleanup.",
+  "version": "2.7.0",
+  "description": "DockeDock - a 100+ command prefix Discord bot for server management, moderation, protection, roles and community utilities.",
   "main": "index.js",
   "private": true,
   "scripts": {

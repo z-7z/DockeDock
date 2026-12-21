@@ -1,10 +1,10 @@
 # DockeDock
 
-DockeDock is a prefix-command Discord system bot for a Deobfuscation community: moderation, roles, protection, information, utility and a controlled server cleanup flow.
+DockeDock is a prefix-command Discord system bot for a Deobfuscation community: moderation, roles, protection, information, utility and a controlled server cleanup flow. As of v2.7 it provides **103 distinct commands** (aliases are not counted as separate commands).
 
 - **Prefix commands only**: default prefix `.` (configurable with `PREFIX`).
 - **Components V2 only**: every bot response is a V2 container with text displays, buttons and select menus. No classic embeds, no content messages.
-- **Branding**: every card uses one fixed Docke yellow accent `#FFD427` — no per-type colors, so the look stays consistent across the bot. The single custom Docke emoji appears only at the start of card titles, exactly once, and is omitted automatically if no emoji is available. **Titles never contain any other emoji** — the 3D Fluency icons are shown inside the description instead (each card type gets a default icon: `safe` for success, `deny` for error, `shield` for warning, `info` for info, and the thinking card shows a clock). Titles are verb-first: `Docke Warned Member`, `Docke Banned Member`, `Docke Locked Channel`, `Docke Sent Message`. Footer: `DockeDock System • Docke v2.4`.
+- **Branding**: every card uses one fixed Docke yellow accent `#FFD427` — no per-type colors, so the look stays consistent across the bot. The single custom Docke emoji appears only at the start of card titles, exactly once, and is omitted automatically if no emoji is available. **Titles never contain any other emoji** — the 3D Fluency icons are shown inside the description instead (each card type gets a default icon: `safe` for success, `deny` for error, `shield` for warning, `info` for info, and the thinking card shows a clock). Titles are verb-first: `Docke Warned Member`, `Docke Banned Member`, `Docke Locked Channel`, `Docke Sent Message`. Footer: `DockeDock System • Docke v2.7`.
 - **3D Fluency icons**: the bot ships **15 icons** in `assets/icons/` (from the icons8 *3D Fluency* style): `shield` (protection / banned members), `deny` (blocked / failed bans), `trash` (deleted messages), `stats` (reports), `safe` (clean / success), `megaphone` (announcements / `.say`), `crown` (server owner), `gear` (settings), `info` (information / help), `fun` (fun commands), `clock` (time / latency), `user` (members), `warning` (warnings), `lock` (channel locks) and `mute` (timeouts). On startup they are uploaded as **application emojis** named `DockeShield`, `DockeDeny`, `DockeTrash`, `DockeStats`, `DockeSafe`, `DockeMegaphone`, `DockeCrown`, `DockeGear`, `DockeInfo`, `DockeFun`, `DockeClock`, `DockeUser`, `DockeWarning`, `DockeLock` and `DockeMute` (reusing existing ones, with a guild upload fallback) and used inside card **descriptions** (never in titles). If an icon is unavailable it is simply omitted.
 - **Buttons**: every interactive button is **grey** (`ButtonStyle.Secondary`) — blue, green and red styles are ignored so the whole bot looks uniform. Link buttons keep the link style.
 - **Automatic Docke emoji**: on startup the bot looks for a `Docke` emoji. If none exists it uploads `assets/docke-emoji.png` as an **application emoji** (available in every server the bot is in). If application emojis are unavailable it uploads it into each server where it has **Manage Expressions** (including servers it joins later). No manual emoji upload is needed.
@@ -35,6 +35,10 @@ DockeDock is a prefix-command Discord system bot for a Deobfuscation community: 
 | `.nick @user [new nickname]` | Change or reset a member nickname. |
 | `.clearwarns @user` | Remove every warning from a member. |
 | `.call @user <message>` | Send a private staff notification to a user (per-user cooldown). |
+| `.topic [new topic]` | View or set this channel’s topic; changing it needs **Manage Channels**. |
+| `.announce [#channel] <message>` | **Manage Messages.** Post a non-pinging Components V2 announcement in a text channel. |
+| `.pin [message ID]` / `.unpin [message ID]` | **Manage Messages.** Pin or unpin the replied-to message or a message ID. |
+| `.purgeuser @user [count]` / `.purgebots [count]` | **Manage Messages.** Delete matching recent messages (1–100; Discord’s 14-day bulk-delete limit applies). |
 
 ### Roles
 
@@ -65,11 +69,15 @@ DockeDock is a prefix-command Discord system bot for a Deobfuscation community: 
 
 `.infouser [@user]`, `.infoserver`, `.avatar [@user]`, `.servericon`, `.membercount`, `.botinfo`, `.uptime`, `.ping`, `.prefix`, `.roleinfo @role`, `.channelinfo [channel]`, `.banner [@user|server]`.
 
+More focused lookups: `.accountage [@user]`, `.joined [@user]`, `.servercreated`, `.serverowner`, `.serverid`, `.channelcount`, `.rolecount`, `.botcount`, `.humancount`, `.boostcount`, `.emojicount`, and `.stickercount`. Member bot/human totals are based on the members currently cached by Discord.
+
 `.servers [page]` is bot-owner-only: it privately DMs a paginated list of the guilds DockeDock has joined, including the current count and available invite links. Server names, IDs and links are not posted in the command channel. It reuses vanity/existing invites when available; otherwise it creates a 24-hour invite in a public channel if the bot has **Create Instant Invite** there. Servers where the bot cannot get an invite are still listed as unavailable.
 
 ### Utility
 
 `.help [command]` (category overview or details for one command).
+
+Text and format helpers: `.wordcount`, `.charcount`, `.uppercase`, `.lowercase`, `.reverse`, `.clap`, `.morse`, `.unmorse`, `.binary`, `.unbinary`, `.base64 encode|decode`, and `.timestamp <date|Unix seconds>`. Base64 is encoding, not encryption.
 
 `.steal` copies a custom emoji into the server: mention it, write its name, or reply to a message containing it (up to 5 emojis at once, with size and slot checks). Every stolen emoji is renamed with the source server prefix (`<server>_<emoji>`, for example `arena_hiii`) so the original owner's name and credit are replaced instead of copied. The server owner (or a member with **Manage Server**) can change the pattern:
 
@@ -100,9 +108,9 @@ Aliases: `.poll`, `.vote`. One vote per member (picking another option replaces 
 
 ### Fun
 
-`.8ball <question>`, `.coinflip`, `.dice [count]`, `.compliment [@user]`, `.giveaway [#channel]` (v1.9), `.fast`.
+`.8ball <question>`, `.coinflip`, `.dice [count]`, `.compliment [@user]`, `.giveaway [#channel]` (v1.9), `.fast`, `.faststats [@user]`, `.randomuser`, `.rps <rock|paper|scissors>`, `.randomnumber [min] [max]`, `.choose a | b | c`, `.rate <thing>`, `.ship @user @user`, `.hug [@user]`, `.highfive [@user]`, `.joke`, `.fact`, `.truth`, `.dare`, and `.wouldyourather`.
 
-`.fast` starts a reaction race with a random wait: the button is disabled until the round begins, then the first human to press it wins. One round runs per channel; it ends after a winner or a 20-second timeout.
+`.fast` starts a reaction race with a random wait: the button is disabled until the round begins, then the first human to press it wins. One round runs per channel; it ends after a winner or a 20-second timeout. Wins and best reaction times persist in SQLite and `.faststats` shows the server leaderboard or one member’s record.
 
 ### Server Management
 
@@ -272,11 +280,23 @@ SQLite tables: `settings` (per-guild configuration), `warnings`, `trusted_bots`,
 npm test
 ```
 
-Runs offline checks for parsing, Components V2 limits, the unified card accent color, title emoji behavior (Docke emoji only, icons in descriptions), the automatic application/guild emoji upload, the 3D Fluency icon set (15 assets, upload/reuse, icon-less fallback, usage across commands), the grey-button rule, the official-link placement, the Trap Room stats card and ban log, the failed-ban `Docke Failed` fallback, the `.say` modal/command/owner card (no picture, no link), presence rotation and the in-card thinking flow, invite validation, SQLite persistence (including `trap_stats` / `trap_log`), NSFW thresholds and URL safety, cleanup protection and deletion logic, command loading, role hierarchy rules, the dropdown-driven panels, the interaction acknowledgement / router safety net, the v1.9 giveaway/poll/reminder/snipe checks, v2.0 partnership records and @here/GitHub card, welcome/leave posting, self-role toggles and hierarchy guards, verification role changes and autoroles, v2.1 monitor configuration, audit-log response, guarded-role removal and owner alerts, plus v2.2 Gemini template JSON validation, safe scope-limited installation, owner controls, persistence diagnostics, v2.2.1 live Gemini model discovery, v2.2.2 service retries, `.kill` cleanup permission checks and the removed Ban All option, the reaction-race game lifecycle, owner-only private server-list paging, and available invite-link discovery/generation.
+Runs offline checks for parsing, Components V2 limits and command loading (including 100+ distinct commands), the unified card accent color, title emoji behavior, emoji/icon assets, button rules, moderation protections and role hierarchy, SQLite persistence (including warnings, giveaways, polls, reminders, trap logs and Fast game scores), invite validation, NSFW thresholds and URL safety, cleanup logic, interaction routing, v1.9–v2.2 template/monitor/partnership features, the `.fast` race and SQL leaderboard, `.servers` ownership/paging/invite links, and the new utility and moderation commands.
 
 ## Version
 
-**Docke v2.4.2** — server-list pages now include available invite links.
+**Docke v2.7** — 103 distinct commands, a persistent Fast leaderboard, and expanded server utilities.
+
+### v2.7 changes
+
+- **100+ unique commands**: Docke now loads 103 distinct command names, grouped by purpose rather than counting aliases toward the total.
+- **New information commands**: account age, member join date, server creation/owner/ID, channel and role totals, cached bot/human counts, boosts, emojis and stickers.
+- **New fun commands**: Rock-Paper-Scissors, random number and choice tools, ratings, ship/hug/high-five, offline jokes/facts, truth/dare, Would You Rather, random member, plus `.faststats`.
+- **New text utilities**: word/character counts, case conversion, reverse/clap, Morse and binary encode/decode, Base64 and Discord timestamp conversion.
+- **New moderation tools**: channel topic, safe announcements, pin/unpin by reply or ID, and recent-message cleanup by member or bot. Permission checks and Discord’s 14-day bulk-delete limit apply.
+- **SQLite Fast leaderboard**: `.faststats` reports wins and best/average reaction time; results persist in the `fast_scores` table across restarts when SQLite is persistent.
+- **Version label**: `Docke v2.7` in card footers and `.botinfo`.
+
+**Docke v2.4.2** — server-list pages include available invite links.
 
 ### v2.4.2 changes
 

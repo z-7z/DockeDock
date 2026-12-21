@@ -284,6 +284,19 @@ async function main() {
     assert.strictEqual(db.getWarnings('g1', 'u1').length, 0);
   });
 
+  await test('fast game wins persist and rank by wins then best reaction time', async () => {
+    const db = getDatabase();
+    db.recordFastWin('fast-guild', 'fast-user-a', 'Runner A', 520);
+    db.recordFastWin('fast-guild', 'fast-user-a', 'Runner A', 410);
+    db.recordFastWin('fast-guild', 'fast-user-b', 'Runner B', 300);
+    const score = db.getFastScore('fast-guild', 'fast-user-a');
+    assert.strictEqual(score.wins, 2);
+    assert.strictEqual(score.best_ms, 410);
+    assert.strictEqual(score.total_ms, 930);
+    assert.deepStrictEqual(db.listFastScores('fast-guild', 2).map(row => row.user_id), ['fast-user-a', 'fast-user-b']);
+    assert.strictEqual(db.getFastScore('other-guild', 'fast-user-a'), null);
+  });
+
   await test('trusted bots, invites and protected resources round-trip', async () => {
     const db = getDatabase();
     assert.ok(db.addTrustedBot('g2', 'bot1', 'admin'));
@@ -509,7 +522,14 @@ async function main() {
     const commands = require('../src/systems/commands');
     commands.loadCommands();
     const loaded = commands.getCommands();
+    assert.ok(loaded.size >= 100, `expected 100+ unique commands, found ${loaded.size}`);
     const expected = [
+      'faststats', 'accountage', 'joined', 'servercreated', 'serverowner', 'serverid',
+      'channelcount', 'rolecount', 'botcount', 'humancount', 'boostcount', 'emojicount', 'stickercount',
+      'randomuser', 'rps', 'randomnumber', 'choose', 'rate', 'ship', 'hug', 'highfive',
+      'joke', 'fact', 'truth', 'dare', 'wouldyourather', 'wordcount', 'charcount', 'uppercase',
+      'lowercase', 'reverse', 'clap', 'morse', 'unmorse', 'binary', 'unbinary', 'base64', 'timestamp',
+      'topic', 'announce', 'pin', 'unpin', 'purgeuser', 'purgebots',
       'ban', 'kick', 'warn', 'warnings', 'unwarn', 'timeout', 'delete',
       'softban', 'unban', 'slowmode', 'lock', 'unlock', 'nick', 'clearwarns',
       'steal', 'automode', 'nsfw', 'role', 'unrole', 'mange-r',
@@ -576,7 +596,7 @@ async function main() {
     const json = ui.card({ type: 'info', title: 'Docke Help', body: 'Body', timestamp: true }).toJSON();
     const text = JSON.stringify(json);
     assert.ok(text.includes('DockeDock System'), 'footer brand missing');
-    assert.ok(text.includes('Docke v2.4.2'), 'version label missing from footer');
+    assert.ok(text.includes('Docke v2.7'), 'version label missing from footer');
     const titleNode = json.components[0];
     const title = titleNode.content || titleNode.components?.[0]?.content || '';
     assert.ok(title.startsWith('## '), 'title must be a heading');
@@ -625,7 +645,7 @@ async function main() {
     assert.strictEqual(json.components[1].spacing, 2, 'the header divider must use Large spacing');
     const check = ui.validateCard(json);
     assert.ok(check.componentsOk && check.textOk);
-    assert.ok(JSON.stringify(json).includes('Docke v2.4.2'));
+    assert.ok(JSON.stringify(json).includes('Docke v2.7'));
   });
 
   await test('v1.2 subtitle option renders a small header line under the title', async () => {
@@ -2892,7 +2912,7 @@ async function main() {
     assert.ok(helpText.includes('`.delwarns`') || helpText.includes('delwarns'), 'aliases must be listed for commands that have them');
     const botinfoText = await runCommand('botinfo');
     assert.ok(botinfoText.includes('Version'), 'botinfo must show the version');
-    assert.ok(botinfoText.includes('Docke v2.4.2'), 'botinfo must show the current version label');
+    assert.ok(botinfoText.includes('Docke v2.7'), 'botinfo must show the current version label');
     assert.ok(botinfoText.includes('Memory'), 'botinfo must show memory usage');
     assert.ok(botinfoText.includes('Icons'), 'botinfo must show the icon count');
     assert.ok(botinfoText.includes('Database'), 'botinfo must show the database state');

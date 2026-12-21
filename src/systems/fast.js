@@ -5,6 +5,7 @@ const { randomUUID } = require('node:crypto');
 const { card, button, actionRow, payloadFromCard } = require('../utils/ui');
 const { UserError } = require('../utils/errors');
 const { registerNamespace } = require('./interactions');
+const db = require('../utils/db');
 
 const COUNTDOWN_MIN_MS = 1800;
 const COUNTDOWN_MAX_MS = 4200;
@@ -134,6 +135,7 @@ async function handleButton(interaction, parts) {
   releaseChannel(game);
   const reactionMs = Math.max(0, Date.now() - game.activatedAt);
   const winner = interaction.user;
+  db.recordFastWin(game.guildId, winner.id, winner.username || 'Unknown', reactionMs);
   try {
     await interaction.update(payloadFromCard(cardFor(game, 'won', winner, reactionMs)));
   } finally {
