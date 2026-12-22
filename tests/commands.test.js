@@ -158,6 +158,31 @@ async function main() {
     }
   });
 
+  await run('ticket command exposes the dropdown setup dashboard and status', async () => {
+    const guild = makeGuild({ id: 'g-ticket-command' });
+    const cmd = commands.getCommand('ticket');
+    assert.ok(cmd, 'ticket command should be loaded');
+    const setup = makeCtx(cmd, 'setup', guild);
+    await cmd.execute(setup);
+    assert.ok(JSON.stringify(assertValidCardPayload(setup.payloads[0])).includes('ticketadmin:action'));
+
+    const status = makeCtx(cmd, 'status', guild);
+    await cmd.execute(status);
+    assert.ok(JSON.stringify(assertValidCardPayload(status.payloads[0])).includes('There are no open tickets'));
+
+    const panel = makeCtx(cmd, 'panel', guild);
+    const posted = [];
+    panel.channel.permissionsFor = () => ({ has: () => true });
+    panel.channel.send = async payload => {
+      posted.push(payload);
+      return { id: 'ticket-panel-message', channelId: panel.channel.id };
+    };
+    await cmd.execute(panel);
+    assert.strictEqual(posted.length, 1);
+    assert.ok(JSON.stringify(posted[0]).includes('ticket:category'));
+    assert.ok(JSON.stringify(assertValidCardPayload(panel.payloads[0])).includes('#c1'));
+  });
+
   await run('help for a single command shows usage', async () => {
     const cmd = commands.getCommand('help');
     const ctx = makeCtx(cmd, 'ban', makeGuild());

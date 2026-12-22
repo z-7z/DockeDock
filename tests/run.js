@@ -284,6 +284,71 @@ async function main() {
     assert.strictEqual(db.getWarnings('g1', 'u1').length, 0);
   });
 
+  await test('ticket records, activity, participants and per-guild isolation persist in SQLite', async () => {
+    const db = require('../src/utils/db');
+    const ticket = db.createTicket('tickets-guild-a', {
+      openerId: 'ticket-user', openerName: 'Ticket User', subject: 'Login issue',
+      details: 'I cannot sign in after resetting my password.', categoryKey: 'technical', status: 'creating',
+    });
+    assert.ok(ticket?.id);
+    assert.strictEqual(ticket.status, 'creating');
+    assert.strictEqual(db.getTicket('tickets-guild-b', ticket.id), null);
+    assert.strictEqual(db.countOpenTickets('tickets-guild-a', 'ticket-user'), 1);
+
+    db.updateTicket('tickets-guild-a', ticket.id, { channelId: 'ticket-channel-a', status: 'open', claimedBy: 'staff-user' });
+    assert.strictEqual(db.getTicketByChannel('tickets-guild-a', 'ticket-channel-a').claimed_by, 'staff-user');
+    assert.strictEqual(db.touchTicket('tickets-guild-a', 'ticket-channel-a', Date.now() + 1000), true);
+    assert.ok(db.addTicketParticipant('tickets-guild-a', ticket.id, 'participant-user', 'staff-user'));
+    assert.strictEqual(db.listTicketParticipants('tickets-guild-a', ticket.id).length, 1);
+    assert.ok(db.removeTicketParticipant('tickets-guild-a', ticket.id, 'participant-user'));
+    assert.strictEqual(db.listTicketParticipants('tickets-guild-a', ticket.id).length, 0);
+
+    db.updateTicket('tickets-guild-a', ticket.id, { status: 'closed', closedAt: Date.now(), closeReason: 'Resolved' });
+    assert.strictEqual(db.countOpenTickets('tickets-guild-a', 'ticket-user'), 0);
+    assert.strictEqual(db.getTicket('tickets-guild-a', ticket.id).close_reason, 'Resolved');
+  });
+
+  await test('ticket panels use dropdown-driven Components V2 and staff permissions are scoped', async () => {
+    const tickets = require('../src/systems/tickets');
+    const ui = require('../src/utils/ui');
+    const guild = { id: 'ticket-ui-guild', ownerId: 'guild-owner' };
+    const publicPanel = tickets.buildPublicPanel(guild);
+    const adminPanel = tickets.buildAdminPanel(guild);
+    const ticketPanel = tickets.buildTicketCard(guild, {
+      id: 123, guild_id: guild.id, channel_id: 'ticket-channel', opener_id: 'ticket-opener',
+      opener_name: 'Ticket Opener', subject: 'Need help', details: 'Some details', category_key: 'support',
+      status: 'open', claimed_by: null, created_at: Date.now(),
+    });
+    for (const built of [publicPanel, adminPanel, ticketPanel]) {
+      const validation = ui.validateCard(built);
+      assert.ok(validation.componentsOk, `Components V2 limit: ${validation.components}`);
+      assert.ok(validation.textOk, `Components V2 text limit: ${validation.textLength}`);
+    }
+    assert.strictEqual(publicPanel.toJSON().components.some(component => component.type === 1), true);
+    assert.ok(JSON.stringify(publicPanel.toJSON()).includes('ticket:category'));
+    assert.ok(JSON.stringify(adminPanel.toJSON()).includes('ticketadmin:action'));
+    assert.ok(JSON.stringify(ticketPanel.toJSON()).includes('ticket:manage:123'));
+
+    tickets.saveConfig(guild.id, { supportRoleIds: ['support-role'] });
+    const supportMember = { id: 'support-user', permissions: { has: () => false }, roles: { cache: new Map([['support-role', {}]]) } };
+    const outsider = { id: 'outsider', permissions: { has: () => false }, roles: { cache: new Map() } };
+    assert.strictEqual(tickets._internal.isStaff(guild, supportMember), true);
+    assert.strictEqual(tickets._internal.isStaff(guild, outsider), false);
+    const manageGuildOnly = { id: 'manager-only', permissions: { has: flag => flag === PermissionFlagsBits.ManageGuild }, roles: { cache: new Map() } };
+    assert.strictEqual(tickets._internal.isStaff(guild, manageGuildOnly), false, 'Manage Server alone cannot bypass private ticket channel overwrites');
+    assert.strictEqual(tickets._internal.isStaff(guild, { id: 'guild-owner' }), true);
+    const { getHandlers } = require('../src/systems/interactions');
+    assert.ok(getHandlers().has('ticket') && getHandlers().has('ticketadmin'), 'ticket interaction namespaces must be registered');
+    const rolePickerInteraction = {
+      guildId: guild.id,
+      guild: { ...guild, roles: { everyone: { id: 'everyone-role' }, cache: new Map() } },
+      member: { id: guild.ownerId },
+      values: ['everyone-role'],
+      update: async () => {},
+    };
+    await assert.rejects(() => tickets._internal.handleTicketSelect(rolePickerInteraction, { action: 'roles' }), /@everyone/);
+  });
+
   await test('fast game wins persist and rank by wins then best reaction time', async () => {
     const db = getDatabase();
     db.recordFastWin('fast-guild', 'fast-user-a', 'Runner A', 520);
@@ -523,6 +588,7 @@ async function main() {
     commands.loadCommands();
     const loaded = commands.getCommands();
     assert.ok(loaded.size >= 100, `expected 100+ unique commands, found ${loaded.size}`);
+    assert.strictEqual(loaded.size, 104, 'v3 ships 104 distinct commands including ticket management');
     const expected = [
       'faststats', 'accountage', 'joined', 'servercreated', 'serverowner', 'serverid',
       'channelcount', 'rolecount', 'botcount', 'humancount', 'boostcount', 'emojicount', 'stickercount',
@@ -596,7 +662,7 @@ async function main() {
     const json = ui.card({ type: 'info', title: 'Docke Help', body: 'Body', timestamp: true }).toJSON();
     const text = JSON.stringify(json);
     assert.ok(text.includes('DockeDock System'), 'footer brand missing');
-    assert.ok(text.includes('Docke v2.7'), 'version label missing from footer');
+    assert.ok(text.includes('Docke v3'), 'version label missing from footer');
     const titleNode = json.components[0];
     const title = titleNode.content || titleNode.components?.[0]?.content || '';
     assert.ok(title.startsWith('## '), 'title must be a heading');
@@ -645,7 +711,7 @@ async function main() {
     assert.strictEqual(json.components[1].spacing, 2, 'the header divider must use Large spacing');
     const check = ui.validateCard(json);
     assert.ok(check.componentsOk && check.textOk);
-    assert.ok(JSON.stringify(json).includes('Docke v2.7'));
+    assert.ok(JSON.stringify(json).includes('Docke v3'));
   });
 
   await test('v1.2 subtitle option renders a small header line under the title', async () => {
@@ -2912,7 +2978,7 @@ async function main() {
     assert.ok(helpText.includes('`.delwarns`') || helpText.includes('delwarns'), 'aliases must be listed for commands that have them');
     const botinfoText = await runCommand('botinfo');
     assert.ok(botinfoText.includes('Version'), 'botinfo must show the version');
-    assert.ok(botinfoText.includes('Docke v2.7'), 'botinfo must show the current version label');
+    assert.ok(botinfoText.includes('Docke v3'), 'botinfo must show the current version label');
     assert.ok(botinfoText.includes('Memory'), 'botinfo must show memory usage');
     assert.ok(botinfoText.includes('Icons'), 'botinfo must show the icon count');
     assert.ok(botinfoText.includes('Database'), 'botinfo must show the database state');
