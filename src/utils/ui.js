@@ -152,8 +152,11 @@ function escapeText(input, maxLength = 1024) {
 
 function clampText(text, maxLength) {
   const value = String(text ?? '');
-  if (value.length <= maxLength) return value;
-  return `${value.slice(0, Math.max(0, maxLength - 3))}...`;
+  const parsedLimit = Number(maxLength);
+  const limit = Number.isFinite(parsedLimit) ? Math.max(0, Math.floor(parsedLimit)) : value.length;
+  if (value.length <= limit) return value;
+  if (limit <= 3) return value.slice(0, limit);
+  return `${value.slice(0, limit - 3)}...`;
 }
 
 /**
@@ -161,27 +164,26 @@ function clampText(text, maxLength) {
  * the given character budget. Adds a trailing "... and N more" line when needed.
  */
 function bulletList(lines, options = {}) {
-  const maxChars = options.maxChars ?? 1500;
+  const maxChars = Math.max(0, Math.floor(Number(options.maxChars ?? 1500) || 0));
   const empty = options.empty ?? 'None';
-  const bullet = options.bullet ?? '-';
+  const bullet = String(options.bullet ?? '-');
   const items = (lines || []).filter(line => line !== undefined && line !== null && String(line).length > 0);
-  if (!items.length) return empty;
+  if (!items.length) return clampText(empty, maxChars);
   const out = [];
   let used = 0;
   for (let i = 0; i < items.length; i += 1) {
-    const raw = `- ${String(items[i]).replace(/\n+/g, ' ')}`;
-    const line = clampText(raw, 300);
+    const raw = `${bullet} ${String(items[i]).replace(/\n+/g, ' ')}`;
+    const line = clampText(raw, Math.min(300, maxChars));
     const remaining = items.length - i - 1;
-    const reserve = remaining > 0 ? `\n- ... and ${remaining} more`.length : 0;
-    if (used + line.length + 1 + reserve > maxChars) {
-      out.push(`- ... and ${items.length - i} more`);
+    const reserve = remaining > 0 ? `\n${bullet} ... and ${remaining} more`.length : 0;
+    if (used + line.length + (out.length ? 1 : 0) + reserve > maxChars) {
+      out.push(`${bullet} ... and ${items.length - i} more`);
       break;
     }
     out.push(line);
-    used += line.length + 1;
+    used += line.length + (out.length > 1 ? 1 : 0);
   }
-  void bullet;
-  return out.join('\n');
+  return clampText(out.join('\n'), maxChars);
 }
 
 function timestampMarkup(date = new Date()) {
@@ -245,7 +247,7 @@ function validateCard(card) {
  * @param {number|false|null} [options.accentColor] false/null for a colorless card
  * @returns {ContainerBuilder}
  */
-function card(options = {}) {
+function card(options = {}, layoutFallback = 0) {
   const type = options.type && COLORS[options.type] !== undefined ? options.type : 'info';
   const title = options.title || DEFAULT_TITLES[type];
   // Accent color: brand yellow by default; pass `accentColor: false` (or null)
@@ -276,10 +278,12 @@ function card(options = {}) {
     container.addTextDisplayComponents(titleComponent);
   }
 
-  // Optional one-line sub-header shown right under the title.
-  if (options.subtitle !== undefined && options.subtitle !== null && String(options.subtitle).length) {
-    container.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# ${clampText(options.subtitle, 200)}`));
-  }
+  // Optional one-line sub-header shown right under the title. Keep the exact
+  // serialized text available so it is reserved in the message-wide budget.
+  const subtitleContent = options.subtitle !== undefined && options.subtitle !== null && String(options.subtitle).length
+    ? `-# ${clampText(options.subtitle, 200)}`
+    : '';
+  if (subtitleContent) container.addTextDisplayComponents(new TextDisplayBuilder().setContent(subtitleContent));
 
   const bodyBlocks = [];
   if (options.body !== undefined && options.body !== null && String(options.body).length) {
@@ -304,17 +308,20 @@ function card(options = {}) {
   }
 
   const mediaItems = normalizeMediaList(options.media);
-  const rows = Array.isArray(options.rows) ? options.rows.filter(Boolean) : [];
+  // Discord allows at most five action rows on a message.
+  const rows = Array.isArray(options.rows) ? options.rows.filter(Boolean).slice(0, 5) : [];
 
   // Clamp text blocks to the shared Components V2 text budget.
   const footerEnabled = options.footer !== false;
-  const footerText =
-    typeof options.footer === 'string' ? options.footer : `${FOOTER_BRAND} • ${VERSION_LABEL}`;
+  const footerText = clampText(
+    typeof options.footer === 'string' ? options.footer : `${FOOTER_BRAND} • ${VERSION_LABEL}`,
+    200,
+  );
   const footerLine = footerEnabled
     ? `-# ${footerText}${options.timestamp ? ` • ${timestampMarkup()}` : ''}`
     : '';
-  const reserved = titleComponent.data.content.length + footerLine.length + 40;
-  let budget = Math.max(200, MAX_TEXT_BUDGET - reserved);
+  const reserved = titleComponent.data.content.length + subtitleContent.length + footerLine.length + 40;
+  let budget = Math.max(0, MAX_TEXT_BUDGET - reserved);
 
   const spacer = () =>
     new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Large);
@@ -331,7 +338,8 @@ function card(options = {}) {
       // v1.7: compact Small spacing between blocks (was Large) keeps cards tight.
       container.addSeparatorComponents(new SeparatorBuilder().setDivider(false).setSpacing(SeparatorSpacingSize.Small));
     }
-    const clamped = clampText(block, Math.max(40, budget));
+    const clamped = budget <= 3 ? block.slice(0, budget) : clampText(block, budget);
+    if (!clamped.length) break;
     container.addTextDisplayComponents(new TextDisplayBuilder().setContent(clamped));
     budget -= clamped.length + 8;
     renderedBlocks += 1;
@@ -362,6 +370,17 @@ function card(options = {}) {
   if (footerLine) {
     container.addSeparatorComponents(new SeparatorBuilder().setDivider(false).setSpacing(SeparatorSpacingSize.Small));
     container.addTextDisplayComponents(new TextDisplayBuilder().setContent(footerLine));
+  }
+
+  if (!validateCard(container).componentsOk) {
+    // Keep all ordered text first by folding paragraphs into one text display;
+    // then trim optional media before removing any interactive controls.
+    if (bodyBlocks.length > 1) return card({ ...options, body: bodyBlocks.join('\n\n'), blocks: [] }, layoutFallback + 1);
+    if (mediaItems.length) return card({ ...options, media: mediaItems.slice(0, -1) }, layoutFallback + 1);
+    if (rows.length) return card({ ...options, rows: rows.slice(0, -1) }, layoutFallback + 1);
+    if (layoutFallback < 20) {
+      return card({ ...options, body: 'Some secondary layout content was omitted to fit Discord’s component limit.', blocks: [], media: [], rows: [] }, layoutFallback + 1);
+    }
   }
 
   return container;
