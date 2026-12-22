@@ -108,7 +108,7 @@ function botCanManageRole(guild, role, targetMember = null) {
   if (targetMember && targetMember.id !== me.id) return roleGuardReason(guild, me, targetMember, role);
   // Reuse the shared role guard for managed-role and privilege checks without
   // comparing the bot against itself as the target member.
-  const syntheticTarget = { roles: { highest: { comparePositionTo: () => -1 } } };
+  const syntheticTarget = { roles: { highest: guild.roles.everyone } };
   return roleGuardReason(guild, me, syntheticTarget, role);
 }
 
