@@ -34,6 +34,7 @@ require('./src/systems/traps');
 require('./src/systems/say');
 require('./src/systems/giveaway');
 require('./src/systems/polls');
+const tickets = require('./src/systems/tickets');
 
 const log = createLogger('DockeDock');
 

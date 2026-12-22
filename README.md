@@ -1,10 +1,10 @@
 # DockeDock
 
-DockeDock is a prefix-command Discord system bot for a Deobfuscation community: moderation, roles, protection, information, utility and a controlled server cleanup flow. As of v2.7 it provides **103 distinct commands** (aliases are not counted as separate commands).
+DockeDock is a prefix-command Discord system bot for a Deobfuscation community: moderation, roles, protection, information, utility and a controlled server cleanup flow. As of v3 it provides **104 distinct commands** (aliases are not counted as separate commands).
 
 - **Prefix commands only**: default prefix `.` (configurable with `PREFIX`).
 - **Components V2 only**: every bot response is a V2 container with text displays, buttons and select menus. No classic embeds, no content messages.
-- **Branding**: every card uses one fixed Docke yellow accent `#FFD427` — no per-type colors, so the look stays consistent across the bot. The single custom Docke emoji appears only at the start of card titles, exactly once, and is omitted automatically if no emoji is available. **Titles never contain any other emoji** — the 3D Fluency icons are shown inside the description instead (each card type gets a default icon: `safe` for success, `deny` for error, `shield` for warning, `info` for info, and the thinking card shows a clock). Titles are verb-first: `Docke Warned Member`, `Docke Banned Member`, `Docke Locked Channel`, `Docke Sent Message`. Footer: `DockeDock System • Docke v2.7`.
+- **Branding**: every card uses one fixed Docke yellow accent `#FFD427` — no per-type colors, so the look stays consistent across the bot. The single custom Docke emoji appears only at the start of card titles, exactly once, and is omitted automatically if no emoji is available. **Titles never contain any other emoji** — the 3D Fluency icons are shown inside the description instead (each card type gets a default icon: `safe` for success, `deny` for error, `shield` for warning, `info` for info, and the thinking card shows a clock). Titles are verb-first: `Docke Warned Member`, `Docke Banned Member`, `Docke Locked Channel`, `Docke Sent Message`. Footer: `DockeDock System • Docke v3`.
 - **3D Fluency icons**: the bot ships **15 icons** in `assets/icons/` (from the icons8 *3D Fluency* style): `shield` (protection / banned members), `deny` (blocked / failed bans), `trash` (deleted messages), `stats` (reports), `safe` (clean / success), `megaphone` (announcements / `.say`), `crown` (server owner), `gear` (settings), `info` (information / help), `fun` (fun commands), `clock` (time / latency), `user` (members), `warning` (warnings), `lock` (channel locks) and `mute` (timeouts). On startup they are uploaded as **application emojis** named `DockeShield`, `DockeDeny`, `DockeTrash`, `DockeStats`, `DockeSafe`, `DockeMegaphone`, `DockeCrown`, `DockeGear`, `DockeInfo`, `DockeFun`, `DockeClock`, `DockeUser`, `DockeWarning`, `DockeLock` and `DockeMute` (reusing existing ones, with a guild upload fallback) and used inside card **descriptions** (never in titles). If an icon is unavailable it is simply omitted.
 - **Buttons**: every interactive button is **grey** (`ButtonStyle.Secondary`) — blue, green and red styles are ignored so the whole bot looks uniform. Link buttons keep the link style.
 - **Automatic Docke emoji**: on startup the bot looks for a `Docke` emoji. If none exists it uploads `assets/docke-emoji.png` as an **application emoji** (available in every server the bot is in). If application emojis are unavailable it uploads it into each server where it has **Manage Expressions** (including servers it joins later). No manual emoji upload is needed.
@@ -129,6 +129,9 @@ Aliases: `.poll`, `.vote`. One vote per member (picking another option replaces 
 | `.monit list` / `.monit remove @member` / `.monit off` | View or manage the monitored-member watchlist. |
 | `.monit channel #channel` / `.monit channel off` | Configure a private alert channel that pings the server owner; owner DMs are also attempted. |
 | `.templete` (`.template`) | **Server owner or bot owner.** Opens a Components V2 Gemini builder panel. Describe your server privately in a modal, review the proposed layout, then choose to install channels only, roles only, or both. |
+| `.ticket setup` | Open the support-team dashboard and configure roles, categories, log destination, limits and inactivity auto-close with dropdowns and modals. |
+| `.ticket panel [#channel]` | Publish the public ticket topic dropdown in a text channel. |
+| `.ticket status` | List recent open tickets. All ticket actions are managed from their per-ticket dropdowns. |
 
 `.monit` requires the bot to have **View Audit Log** and **Manage Roles**. It watches bot additions, bans, kicks, channel/role changes, permission overrides, webhooks, integrations, AutoMod, invite changes and bulk deletions. The server owner or the bot owner configured in `OWNER_ID` can configure it.
 
@@ -266,7 +269,7 @@ Sightengine free accounts include a monthly operation quota; check the plan on t
 
 ## Persistence
 
-SQLite tables: `settings` (per-guild configuration), `warnings`, `trusted_bots`, `trusted_invites`, `protected_resources`, `trap_stats` / `trap_log`, and since v1.9 `giveaways`, `giveaway_entries`, `polls`, `poll_votes` and `reminders`, plus v2.0 `partners`. If SQLite cannot be opened (for example a read-only filesystem without `/data`), the bot falls back to an in-memory store and logs a warning so it still runs.
+SQLite tables: `settings` (per-guild configuration), `warnings`, `trusted_bots`, `trusted_invites`, `protected_resources`, `trap_stats` / `trap_log`, `tickets` / `ticket_participants`, and since v1.9 `giveaways`, `giveaway_entries`, `polls`, `poll_votes` and `reminders`, plus v2.0 `partners`. If SQLite cannot be opened (for example a read-only filesystem without `/data`), the bot falls back to an in-memory store and logs a warning so it still runs.
 
 ## Emoji and branding
 
@@ -284,11 +287,18 @@ Runs offline checks for parsing, Components V2 limits and command loading (inclu
 
 ## Version
 
-**Docke v2.7** — 103 distinct commands, a persistent Fast leaderboard, and expanded server utilities.
+**Docke v3** — 104 distinct commands, a persistent Fast leaderboard, expanded server utilities, and interactive support tickets.
+
+### v3 changes
+
+- **Interactive ticket system**: `.ticket setup` opens the support dashboard; use its dropdowns to select staff roles, ticket/archive categories, log channel, open limits and inactivity auto-close. Syncing staff access also applies new roles and revokes removed-role overwrites on open tickets. `.ticket panel [#channel]` publishes the public topic picker, and `.ticket status` lists open tickets. Members choose a topic and fill out a modal; private tickets support claiming, adding/removing participants, transcript export, rename, close, reopen, and confirmed deletion through component menus—not pipe-separated command options.
+- **Ticket persistence and safeguards**: ticket records, participants and per-guild configuration are stored in SQLite. Ticket creation checks bot permissions and per-member limits, ticket channels are private by default, staff actions are permission-checked, and inactivity auto-close tracks message activity. Staff access comes from configured support roles, the server owner or Administrators (Manage Server alone does not bypass private channel overwrites). For Railway, use a persistent volume mounted at `/data` or set `DATABASE_PATH` to a durable path; SQLite alone does not make an ephemeral filesystem durable.
+- **Command count**: Docke now loads 104 distinct command names; aliases are not counted.
+- **Version label**: `Docke v3` in card footers and `.botinfo`.
 
 ### v2.7 changes
 
-- **100+ unique commands**: Docke now loads 103 distinct command names, grouped by purpose rather than counting aliases toward the total.
+- **100+ unique commands**: v2.7 shipped 103 distinct command names, grouped by purpose rather than counting aliases toward the total.
 - **New information commands**: account age, member join date, server creation/owner/ID, channel and role totals, cached bot/human counts, boosts, emojis and stickers.
 - **New fun commands**: Rock-Paper-Scissors, random number and choice tools, ratings, ship/hug/high-five, offline jokes/facts, truth/dare, Would You Rather, random member, plus `.faststats`.
 - **New text utilities**: word/character counts, case conversion, reverse/clap, Morse and binary encode/decode, Base64 and Discord timestamp conversion.
@@ -307,7 +317,7 @@ Runs offline checks for parsing, Components V2 limits and command loading (inclu
 
 ### v2.4.1 changes
 
-- **`.kill banall` removed**: the command is no longer available; `.kill` remains Administrator-only controlled cleanup with typed confirmations.
+- **`.kill banall` removed**: the command is no longer available; `.ki no longer available; `.kill` remains Administrator-only controlled cleanup with typed confirmations.
 - **Version label**: `Docke v2.4.1` in card footers and `.botinfo`.
 
 **Docke v2.4** — introduced the reviewed, confirmation-gated bulk-ban option in `.kill`.

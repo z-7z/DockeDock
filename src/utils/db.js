@@ -46,6 +46,9 @@ function createMemoryStore() {
   const trapStats = new Map();
   const trapLog = []; // { id, guildId, userId, username, action, detail, createdAt }
   const fastStats = new Map(); // `${guildId}:${userId}` -> score row
+  const tickets = new Map(); // ticket id -> ticket row
+  const ticketParticipants = new Map(); // `${ticketId}:${userId}` -> participant row
+  let ticketSeq = 0;
   let trapLogSeq = 0;
   let warningSeq = 0;
   // v1.9: giveaways, polls and reminders.
@@ -269,6 +272,66 @@ function createMemoryStore() {
         .filter(row => row.guild_id === guildId)
         .sort((a, b) => b.wins - a.wins || a.best_ms - b.best_ms)
         .slice(0, Math.max(1, Number(limit) || 10));
+    },
+    createTicket(guildId, entry = {}) {
+      ticketSeq += 1;
+      const now = Date.now();
+      const row = {
+        id: ticketSeq, guild_id: String(guildId), channel_id: entry.channelId ? String(entry.channelId) : null,
+        opener_id: String(entry.openerId), opener_name: String(entry.openerName || 'Unknown').slice(0, 100),
+        subject: String(entry.subject || '').slice(0, 100), details: String(entry.details || '').slice(0, 2000),
+        category_key: String(entry.categoryKey || 'other'), status: String(entry.status || 'creating'),
+        claimed_by: null, close_reason: null, created_at: now, closed_at: null,
+        last_activity_at: now, updated_at: now,
+      };
+      tickets.set(row.id, row);
+      return row;
+    },
+    getTicket(guildId, id) {
+      const row = tickets.get(Number(id));
+      return row?.guild_id === String(guildId) ? row : null;
+    },
+    getTicketByChannel(guildId, channelId) {
+      return [...tickets.values()].find(row => row.guild_id === String(guildId) && row.channel_id === String(channelId)) || null;
+    },
+    updateTicket(guildId, id, patch = {}) {
+      const row = this.getTicket(guildId, id);
+      if (!row) return null;
+      const columns = {
+        channelId: 'channel_id', openerName: 'opener_name', subject: 'subject', details: 'details', categoryKey: 'category_key',
+        status: 'status', claimedBy: 'claimed_by', closeReason: 'close_reason', closedAt: 'closed_at', lastActivityAt: 'last_activity_at',
+      };
+      for (const [key, value] of Object.entries(patch)) if (columns[key]) row[columns[key]] = value;
+      row.updated_at = Date.now();
+      return row;
+    },
+    countOpenTickets(guildId, openerId) {
+      return [...tickets.values()].filter(row => row.guild_id === String(guildId) && row.opener_id === String(openerId) && ['open', 'creating'].includes(row.status)).length;
+    },
+    listTickets(guildId, status = null, limit = 25) {
+      return [...tickets.values()].filter(row => row.guild_id === String(guildId) && (!status || row.status === status))
+        .sort((a, b) => b.created_at - a.created_at).slice(0, Math.max(1, Number(limit) || 25));
+    },
+    touchTicket(guildId, channelId, at = Date.now()) {
+      const row = this.getTicketByChannel(guildId, channelId);
+      if (!row || row.status !== 'open') return false;
+      row.last_activity_at = Number(at) || Date.now();
+      row.updated_at = row.last_activity_at;
+      return true;
+    },
+    addTicketParticipant(guildId, ticketId, userId, addedBy) {
+      if (!this.getTicket(guildId, ticketId)) return false;
+      const key = `${ticketId}:${userId}`;
+      ticketParticipants.set(key, { ticket_id: Number(ticketId), user_id: String(userId), added_by: String(addedBy), created_at: Date.now() });
+      return true;
+    },
+    removeTicketParticipant(guildId, ticketId, userId) {
+      if (!this.getTicket(guildId, ticketId)) return false;
+      return ticketParticipants.delete(`${ticketId}:${userId}`);
+    },
+    listTicketParticipants(guildId, ticketId) {
+      if (!this.getTicket(guildId, ticketId)) return [];
+      return [...ticketParticipants.values()].filter(row => row.ticket_id === Number(ticketId));
     },
 
     // ------------------------------------------------ v1.9 giveaways
@@ -581,6 +644,35 @@ class SqliteStore {
         PRIMARY KEY (guild_id, user_id)
       );
       CREATE INDEX IF NOT EXISTS idx_fast_scores_guild ON fast_scores (guild_id, wins DESC, best_ms ASC);
+
+      CREATE TABLE IF NOT EXISTS tickets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id TEXT NOT NULL,
+        channel_id TEXT UNIQUE,
+        opener_id TEXT NOT NULL,
+        opener_name TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        details TEXT NOT NULL,
+        category_key TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'creating',
+        claimed_by TEXT,
+        close_reason TEXT,
+        created_at INTEGER NOT NULL,
+        closed_at INTEGER,
+        last_activity_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_tickets_guild_status ON tickets (guild_id, status, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_tickets_guild_opener ON tickets (guild_id, opener_id, status);
+
+      CREATE TABLE IF NOT EXISTS ticket_participants (
+        ticket_id INTEGER NOT NULL,
+        user_id TEXT NOT NULL,
+        added_by TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (ticket_id, user_id),
+        FOREIGN KEY (ticket_id) REFERENCES tickets(id) ON DELETE CASCADE
+      );
 
       CREATE TABLE IF NOT EXISTS giveaways (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -934,6 +1026,74 @@ class SqliteStore {
     return this.db.prepare(
       'SELECT * FROM fast_scores WHERE guild_id = ? ORDER BY wins DESC, best_ms ASC LIMIT ?',
     ).all(guildId, Math.max(1, Number(limit) || 10));
+  }
+
+  createTicket(guildId, entry = {}) {
+    const now = Date.now();
+    const result = this.db.prepare(
+      `INSERT INTO tickets (guild_id, channel_id, opener_id, opener_name, subject, details, category_key, status, created_at, last_activity_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(String(guildId), entry.channelId ? String(entry.channelId) : null, String(entry.openerId), String(entry.openerName || 'Unknown').slice(0, 100), String(entry.subject || '').slice(0, 100), String(entry.details || '').slice(0, 2000), String(entry.categoryKey || 'other'), String(entry.status || 'creating'), now, now, now);
+    return this.getTicket(guildId, Number(result.lastInsertRowid));
+  }
+
+  getTicket(guildId, id) {
+    return this.db.prepare('SELECT * FROM tickets WHERE guild_id = ? AND id = ?').get(String(guildId), Number(id)) || null;
+  }
+
+  getTicketByChannel(guildId, channelId) {
+    return this.db.prepare('SELECT * FROM tickets WHERE guild_id = ? AND channel_id = ?').get(String(guildId), String(channelId)) || null;
+  }
+
+  updateTicket(guildId, id, patch = {}) {
+    const columns = {
+      channelId: 'channel_id', openerName: 'opener_name', subject: 'subject', details: 'details', categoryKey: 'category_key',
+      status: 'status', claimedBy: 'claimed_by', closeReason: 'close_reason', closedAt: 'closed_at',
+      lastActivityAt: 'last_activity_at',
+    };
+    const updates = Object.entries(patch).filter(([key]) => columns[key]).map(([key, value]) => [columns[key], value]);
+    if (!updates.length) return this.getTicket(guildId, id);
+    const sets = updates.map(([column]) => `${column} = ?`);
+    sets.push('updated_at = ?');
+    this.db.prepare(`UPDATE tickets SET ${sets.join(', ')} WHERE guild_id = ? AND id = ?`)
+      .run(...updates.map(([, value]) => value), Date.now(), String(guildId), Number(id));
+    return this.getTicket(guildId, id);
+  }
+
+  countOpenTickets(guildId, openerId) {
+    return this.db.prepare("SELECT COUNT(*) AS count FROM tickets WHERE guild_id = ? AND opener_id = ? AND status IN ('open', 'creating')")
+      .get(String(guildId), String(openerId)).count;
+  }
+
+  listTickets(guildId, status = null, limit = 25) {
+    const safeLimit = Math.max(1, Math.min(500, Number(limit) || 25));
+    return status
+      ? this.db.prepare('SELECT * FROM tickets WHERE guild_id = ? AND status = ? ORDER BY created_at DESC LIMIT ?').all(String(guildId), String(status), safeLimit)
+      : this.db.prepare('SELECT * FROM tickets WHERE guild_id = ? ORDER BY created_at DESC LIMIT ?').all(String(guildId), safeLimit);
+  }
+
+  touchTicket(guildId, channelId, at = Date.now()) {
+    const result = this.db.prepare("UPDATE tickets SET last_activity_at = ?, updated_at = ? WHERE guild_id = ? AND channel_id = ? AND status = 'open'")
+      .run(Number(at) || Date.now(), Number(at) || Date.now(), String(guildId), String(channelId));
+    return result.changes > 0;
+  }
+
+  addTicketParticipant(guildId, ticketId, userId, addedBy) {
+    const ticket = this.getTicket(guildId, ticketId);
+    if (!ticket) return false;
+    const result = this.db.prepare('INSERT OR REPLACE INTO ticket_participants (ticket_id, user_id, added_by, created_at) VALUES (?, ?, ?, ?)')
+      .run(Number(ticketId), String(userId), String(addedBy), Date.now());
+    return result.changes > 0;
+  }
+
+  removeTicketParticipant(guildId, ticketId, userId) {
+    if (!this.getTicket(guildId, ticketId)) return false;
+    return this.db.prepare('DELETE FROM ticket_participants WHERE ticket_id = ? AND user_id = ?').run(Number(ticketId), String(userId)).changes > 0;
+  }
+
+  listTicketParticipants(guildId, ticketId) {
+    if (!this.getTicket(guildId, ticketId)) return [];
+    return this.db.prepare('SELECT * FROM ticket_participants WHERE ticket_id = ? ORDER BY created_at ASC').all(Number(ticketId));
   }
 
   // --------------------------------------------------- v1.9 giveaways
@@ -1585,6 +1745,20 @@ function listFastScores(guildId, limit = 10) {
   return safeDb(db => db.listFastScores(guildId, limit), []);
 }
 
+function getSetting(guildId, key, fallback = null) { return safeDb(db => db.getSetting(guildId, key, fallback), fallback); }
+function setSetting(guildId, key, value) { return safeDb(db => { db.setSetting(guildId, key, value); return true; }, false); }
+function deleteSetting(guildId, key) { return safeDb(db => db.deleteSetting(guildId, key), false); }
+function createTicket(guildId, entry = {}) { return safeDb(db => db.createTicket(guildId, entry), null); }
+function getTicket(guildId, id) { return safeDb(db => db.getTicket(guildId, id), null); }
+function getTicketByChannel(guildId, channelId) { return safeDb(db => db.getTicketByChannel(guildId, channelId), null); }
+function updateTicket(guildId, id, patch = {}) { return safeDb(db => db.updateTicket(guildId, id, patch), null); }
+function countOpenTickets(guildId, openerId) { return safeDb(db => db.countOpenTickets(guildId, openerId), 0); }
+function listTickets(guildId, status = null, limit = 25) { return safeDb(db => db.listTickets(guildId, status, limit), []); }
+function touchTicket(guildId, channelId, at) { return safeDb(db => db.touchTicket(guildId, channelId, at), false); }
+function addTicketParticipant(guildId, ticketId, userId, addedBy) { return safeDb(db => db.addTicketParticipant(guildId, ticketId, userId, addedBy), false); }
+function removeTicketParticipant(guildId, ticketId, userId) { return safeDb(db => db.removeTicketParticipant(guildId, ticketId, userId), false); }
+function listTicketParticipants(guildId, ticketId) { return safeDb(db => db.listTicketParticipants(guildId, ticketId), []); }
+
 // ------------------------------------------------ v1.9 convenience wrappers
 
 function createGiveaway(guildId, entry) {
@@ -1715,6 +1889,9 @@ module.exports = {
   getDatabaseStatus,
   closeDatabase,
   safeDb,
+  getSetting,
+  setSetting,
+  deleteSetting,
   resolveDatabasePath,
   createMemoryStore,
   addTrustedBot,
@@ -1749,6 +1926,16 @@ module.exports = {
   recordFastWin,
   getFastScore,
   listFastScores,
+  createTicket,
+  getTicket,
+  getTicketByChannel,
+  updateTicket,
+  countOpenTickets,
+  listTickets,
+  touchTicket,
+  addTicketParticipant,
+  removeTicketParticipant,
+  listTicketParticipants,
   // v1.9
   createGiveaway,
   getGiveaway,

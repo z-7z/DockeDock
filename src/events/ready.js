@@ -9,6 +9,7 @@ const { startRaidExpiryWatcher } = require('../systems/antiraid');
 const { startTempBanWatcher } = require('../systems/traps');
 const { startGiveawayWatcher } = require('../systems/giveaway');
 const { startReminderWatcher } = require('../systems/reminders');
+const { startWatcher: startTicketWatcher } = require('../systems/tickets');
 const config = require('../config');
 
 const log = createLogger('Ready');

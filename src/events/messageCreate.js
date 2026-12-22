@@ -124,6 +124,7 @@ module.exports = {
       const client = maybeClient || message?.client || null;
       if (!message.guild || message.author?.bot || message.webhookId) return;
       if (message.system) return;
+      await recordTicketActivity(message);
 
       // 1. The spam trap room: EVERY message written there (even one that looks
       //    like a command) is removed and its writer is banned (temporary ban;
