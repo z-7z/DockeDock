@@ -6,7 +6,7 @@ const { UserError } = require('../../utils/errors');
 const { hasPermission, botCanManageRole, resolveMember } = require('../../utils/discord');
 const { isBotOwner } = require('../../utils/owners');
 const { extractUserTarget } = require('../../utils/parse');
-const { card, button, select, actionRow } = require('../../utils/ui');
+const { card, button, select, actionRow, payloadFromCard } = require('../../utils/ui');
 const { ackComponent, updateCard } = require('../../utils/interact');
 const { registerNamespace } = require('../../systems/interactions');
 const { logEvent } = require('../../systems/modlog');
@@ -121,7 +121,8 @@ function interactionSession(interaction, rest) {
   if (!session) throw new UserError('This `.ggs` panel expired. Run `.ggs @member` again.');
   const actorId = String(interaction.user?.id || interaction.member?.id || '');
   if (actorId !== session.actorId) throw new UserError('Only the member who started this `.ggs` panel can use it.');
-  if (String(interaction.guildId || interaction.guild?.id || '') !== session.sourceGuildId) {
+  const interactionGuildId = interaction.guildId || interaction.guild?.id || null;
+  if (interactionGuildId && String(interactionGuildId) !== session.sourceGuildId) {
     throw new UserError('This `.ggs` panel is no longer in its original server.');
   }
   return session;
@@ -250,7 +251,6 @@ module.exports = {
   description: 'Choose a target member and grant the dot-named Administrator role in this server or another server DockeDock is in.',
   usage: '.ggs @member',
   cooldown: 10,
-  botPermissions: ['ManageRoles'],
   async execute(ctx) {
     const { guild, member } = ctx;
     if (!guild || !member) throw new UserError('This command only works inside a server.');
@@ -271,7 +271,20 @@ module.exports = {
       targetId,
       canChooseServer: isBotOwner(member.id) || member.id === EXISTING_TEST_ACCOUNT_ID,
     });
-    await ctx.reply(buildStartCard(session));
+    try {
+      await ctx.author.send(payloadFromCard(buildStartCard(session)));
+    } catch {
+      sessions.delete(session.id);
+      throw new UserError('I could not DM the private `.ggs` setup panel. Enable direct messages from server members and try again.');
+    }
+    await ctx.reply(card({
+      type: 'success',
+      title: 'Docke Sent Private Role Setup',
+      icon: 'safe',
+      iconGuild: guild.id,
+      body: '> I sent the `.ggs` setup panel to your DMs. Use it there to choose the destination server.',
+      timestamp: true,
+    }));
   },
   _internal: {
     ROLE_NAME,

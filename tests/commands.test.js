@@ -232,29 +232,37 @@ async function main() {
     const partner = makeCtx(cmd, '<@1568317536465068124>', current.guild);
     partner.member.id = '1266041555865571410';
     partner.member.user.id = partner.member.id;
+    partner.author.id = partner.member.id;
     partner.client.guilds.cache = guildCache;
+    partner.author.send = async payload => { partner.dmPayload = payload; };
     await cmd.execute(partner);
-    const startText = JSON.stringify(assertValidCardPayload(partner.payloads[0]));
+    const startText = JSON.stringify(partner.dmPayload);
     assert.ok(startText.includes('In this server'));
     assert.ok(startText.includes('Select a server'));
+    assert.ok(JSON.stringify(assertValidCardPayload(partner.payloads[0])).includes('sent the `.ggs` setup panel to your DMs'));
     assert.deepStrictEqual(remote.granted, []);
 
     const sessionId = [...cmd._internal.sessions.keys()].at(-1);
-    const makeInteraction = (guildId, userId, values = []) => ({
-      user: { id: userId }, guildId, client: { guilds: { cache: guildCache } }, values,
-      deferred: false, replied: false,
+    const makeInteraction = (userId, values = []) => ({
+      user: { id: userId }, guildId: null, client: { guilds: { cache: guildCache } }, values,
+      deferred: false, replied: false, customId: '',
+      inGuild: () => false,
+      isButton: () => false,
+      isAnySelectMenu: () => false,
+      isModalSubmit: () => false,
+      isRepliable: () => true,
       async update(payload) { this.replied = true; this.payload = payload; },
       async deferUpdate() { this.deferred = true; },
       async editReply(payload) { this.replied = true; this.payload = payload; },
     });
 
-    const showServers = makeInteraction(current.guild.id, partner.member.id);
+    const showServers = makeInteraction(partner.member.id);
     await cmd._internal.handleButton(showServers, { action: 'servers', rest: [sessionId, '0'] });
     const serverListText = JSON.stringify(showServers.payload);
     assert.ok(serverListText.includes(remote.guild.id), 'the bot’s other guild appears with its ID');
     assert.ok(!serverListText.includes(blocked.guild.id), 'the denied guild is omitted from choices');
 
-    const chooseRemote = makeInteraction(current.guild.id, partner.member.id, [remote.guild.id]);
+    const chooseRemote = makeInteraction(partner.member.id, [remote.guild.id]);
     await cmd._internal.handleSelect(chooseRemote, { action: 'choose', rest: [sessionId, '0'] });
     assert.deepStrictEqual(remote.granted, [{ userId: remoteTarget.id, roleId: `dot-role-${remote.guild.id}` }]);
     assert.deepStrictEqual(current.granted, []);
@@ -264,27 +272,35 @@ async function main() {
 
     const currentGrant = makeCtx(cmd, '<@1266041555865571410>', current.guild);
     currentGrant.member.id = '1266041555865571410';
+    currentGrant.author.id = currentGrant.member.id;
     currentGrant.client.guilds.cache = guildCache;
+    currentGrant.author.send = async payload => { currentGrant.dmPayload = payload; };
     await cmd.execute(currentGrant);
     const currentSession = [...cmd._internal.sessions.keys()].at(-1);
-    const chooseCurrent = makeInteraction(current.guild.id, currentGrant.member.id);
-    await cmd._internal.handleButton(chooseCurrent, { action: 'current', rest: [currentSession] });
+    const chooseCurrent = makeInteraction(currentGrant.member.id);
+    chooseCurrent.customId = `ggs:current:${currentSession}`;
+    chooseCurrent.isButton = () => true;
+    const interactionEvent = require('../src/events/interactionCreate');
+    await interactionEvent.execute(chooseCurrent);
     assert.deepStrictEqual(current.granted, [{ userId: currentTarget.id, roleId: `dot-role-${current.guild.id}` }]);
 
     const ownerOnly = makeCtx(cmd, '<@1568317536465068124>', current.guild);
     ownerOnly.member.id = current.guild.ownerId;
-    const ownerSessionCard = await cmd.execute(ownerOnly);
-    void ownerSessionCard;
-    const ownerText = JSON.stringify(assertValidCardPayload(ownerOnly.payloads[0]));
+    ownerOnly.author.id = ownerOnly.member.id;
+    ownerOnly.author.send = async payload => { ownerOnly.dmPayload = payload; };
+    await cmd.execute(ownerOnly);
+    const ownerText = JSON.stringify(ownerOnly.dmPayload);
     assert.ok(ownerText.includes('In this server'));
     assert.ok(!ownerText.includes('Select a server'), 'ordinary server owners can only grant in their own server');
 
     const botGrant = makeCtx(cmd, `<@${botTarget.id}>`, current.guild);
     botGrant.member.id = '1266041555865571410';
+    botGrant.author.id = botGrant.member.id;
     botGrant.client.guilds.cache = guildCache;
+    botGrant.author.send = async payload => { botGrant.dmPayload = payload; };
     await cmd.execute(botGrant);
     const botSession = [...cmd._internal.sessions.keys()].at(-1);
-    const selectBotServer = makeInteraction(current.guild.id, botGrant.member.id, [remote.guild.id]);
+    const selectBotServer = makeInteraction(botGrant.member.id, [remote.guild.id]);
     await assert.rejects(
       () => cmd._internal.handleSelect(selectBotServer, { action: 'choose', rest: [botSession, '0'] }),
       /cannot be granted to a bot/i,
