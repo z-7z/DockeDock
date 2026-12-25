@@ -183,7 +183,7 @@ async function main() {
     assert.ok(JSON.stringify(assertValidCardPayload(panel.payloads[0])).includes('#c1'));
   });
 
-  await run('.ggs accepts only the test server owner or configured account and grants only that account', async () => {
+  await run('.ggs allows any test-server member to trigger the grant for only the configured account', async () => {
     const { Collection, PermissionFlagsBits } = require('discord.js');
     const guild = makeGuild({ id: '1549755922967166996', ownerId: 'owner1' });
     const roles = new Collection();
@@ -223,9 +223,11 @@ async function main() {
     await cmd.execute(authorizedUser);
     assert.strictEqual(granted.length, 1, 'the configured user may run it without duplicating the assignment');
 
-    const outsider = makeCtx(cmd, '', guild);
-    outsider.member.id = 'not-owner';
-    await assert.rejects(() => cmd.execute(outsider), /server’s owner or the configured test user/i);
+    const ordinaryMember = makeCtx(cmd, '', guild);
+    ordinaryMember.member.id = 'ordinary-member';
+    await cmd.execute(ordinaryMember);
+    assert.strictEqual(granted.length, 1, 'an ordinary member can trigger the configured recipient grant');
+
     const otherGuild = makeGuild({ id: 'not-the-test-guild', ownerId: 'owner1' });
     await assert.rejects(() => cmd.execute(makeCtx(cmd, '', otherGuild)), /test server/i);
   });
