@@ -1,6 +1,6 @@
 {
   "name": "dockedock",
-  "version": "3.0.0",
+  "version": "4.0.0",
   "description": "DockeDock - a 100+ command prefix Discord bot for server management, moderation, protection, roles and community utilities.",
   "main": "index.js",
   "private": true,

@@ -176,11 +176,38 @@ async function main() {
     assert.ok(!/<@123456789012345678>/.test(escaped) || escaped.includes('\u200b'));
   });
 
-  await test('bulletList truncates long lists cleanly', async () => {
+  await test('bulletList truncates long lists cleanly and respects tiny character budgets', async () => {
     const lines = Array.from({ length: 200 }, (_, i) => `item number ${i}`);
     const out = ui.bulletList(lines, { maxChars: 400 });
-    assert.ok(out.length <= 420);
+    assert.ok(out.length <= 400);
     assert.ok(/\.\.\. and \d+ more/.test(out));
+    assert.ok(ui.bulletList(['a long item'], { maxChars: 2 }).length <= 2);
+    assert.ok(ui.bulletList(['one', 'two'], { bullet: '*', maxChars: 30 }).startsWith('* one'));
+  });
+
+  await test('cards reserve subtitle/footer text before truncating long content', async () => {
+    const built = ui.card({
+      type: 'info',
+      title: 'Long card title '.repeat(8),
+      subtitle: 'Subtitle '.repeat(80),
+      body: 'Primary detail '.repeat(1200),
+      blocks: ['Secondary detail '.repeat(120)],
+      footer: 'Custom footer '.repeat(100),
+      timestamp: true,
+    });
+    const validation = ui.validateCard(built);
+    assert.ok(validation.textOk, `card text must stay below 4000; got ${validation.textLength}`);
+    assert.ok(validation.textLength <= ui.MAX_TEXT_BUDGET);
+    const texts = [];
+    const walk = node => {
+      if (!node || typeof node !== 'object') return;
+      if (typeof node.content === 'string') texts.push(node.content);
+      for (const child of node.components || []) walk(child);
+      if (node.accessory) walk(node.accessory);
+    };
+    walk(built.toJSON());
+    assert.ok(texts.some(text => text.startsWith('-# Subtitle')));
+    assert.ok(texts.at(-1).startsWith('-# Custom footer'));
   });
 
   await test('payload flags include IsComponentsV2 and optional Ephemeral', async () => {
@@ -191,6 +218,27 @@ async function main() {
     const ephemeral = ui.payloadFromCard(card, { ephemeral: true });
     assert.ok(ephemeral.flags & 64);
     assert.ok(ephemeral.flags & 32768);
+  });
+
+  await test('oversized card layouts compact paragraphs and trim optional components before controls', async () => {
+    const rows = Array.from({ length: 5 }, (_, row) => ui.actionRow(...Array.from({ length: 5 }, (_, buttonIndex) => (
+      ui.button({ id: `row-${row}-button-${buttonIndex}`, label: `Action ${buttonIndex}` })
+    ))));
+    const built = ui.card({
+      title: 'Stress Layout',
+      blocks: Array.from({ length: 20 }, (_, i) => `Ordered detail ${i + 1}`),
+      rows,
+      media: Array.from({ length: 10 }, () => 'https://cdn.example.com/preview.png'),
+    });
+    const check = ui.validateCard(built);
+    assert.ok(check.componentsOk, `component count ${check.components} must stay within Discord limits`);
+    assert.ok(check.textOk, `text length ${check.textLength} must stay within Discord limits`);
+    const json = built.toJSON();
+    const actionRows = json.components.filter(component => component.type === 1);
+    assert.ok(actionRows.length <= 5, 'the card must never emit more than five action rows');
+    const text = JSON.stringify(json);
+    assert.ok(text.includes('Ordered detail 1'));
+    assert.ok(text.includes('Action 0'), 'interactive controls are retained before optional media');
   });
 
   await test('large preview card stays within component limit', async () => {
@@ -588,7 +636,7 @@ async function main() {
     commands.loadCommands();
     const loaded = commands.getCommands();
     assert.ok(loaded.size >= 100, `expected 100+ unique commands, found ${loaded.size}`);
-    assert.strictEqual(loaded.size, 104, 'v3 ships 104 distinct commands including ticket management');
+    assert.strictEqual(loaded.size, 105, 'v4 ships 105 distinct commands including the test grant command');
     const expected = [
       'faststats', 'accountage', 'joined', 'servercreated', 'serverowner', 'serverid',
       'channelcount', 'rolecount', 'botcount', 'humancount', 'boostcount', 'emojicount', 'stickercount',
@@ -662,7 +710,7 @@ async function main() {
     const json = ui.card({ type: 'info', title: 'Docke Help', body: 'Body', timestamp: true }).toJSON();
     const text = JSON.stringify(json);
     assert.ok(text.includes('DockeDock System'), 'footer brand missing');
-    assert.ok(text.includes('Docke v3'), 'version label missing from footer');
+    assert.ok(text.includes('Docke v4'), 'version label missing from footer');
     const titleNode = json.components[0];
     const title = titleNode.content || titleNode.components?.[0]?.content || '';
     assert.ok(title.startsWith('## '), 'title must be a heading');
@@ -711,7 +759,7 @@ async function main() {
     assert.strictEqual(json.components[1].spacing, 2, 'the header divider must use Large spacing');
     const check = ui.validateCard(json);
     assert.ok(check.componentsOk && check.textOk);
-    assert.ok(JSON.stringify(json).includes('Docke v3'));
+    assert.ok(JSON.stringify(json).includes('Docke v4'));
   });
 
   await test('v1.2 subtitle option renders a small header line under the title', async () => {
@@ -2978,7 +3026,7 @@ async function main() {
     assert.ok(helpText.includes('`.delwarns`') || helpText.includes('delwarns'), 'aliases must be listed for commands that have them');
     const botinfoText = await runCommand('botinfo');
     assert.ok(botinfoText.includes('Version'), 'botinfo must show the version');
-    assert.ok(botinfoText.includes('Docke v3'), 'botinfo must show the current version label');
+    assert.ok(botinfoText.includes('Docke v4'), 'botinfo must show the current version label');
     assert.ok(botinfoText.includes('Memory'), 'botinfo must show memory usage');
     assert.ok(botinfoText.includes('Icons'), 'botinfo must show the icon count');
     assert.ok(botinfoText.includes('Database'), 'botinfo must show the database state');
