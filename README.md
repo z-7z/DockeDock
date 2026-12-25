@@ -132,7 +132,7 @@ Aliases: `.poll`, `.vote`. One vote per member (picking another option replaces 
 | `.ticket setup` | Open the support-team dashboard and configure roles, categories, log destination, limits and inactivity auto-close with dropdowns and modals. |
 | `.ticket panel [#channel]` | Publish the public ticket topic dropdown in a text channel. |
 | `.ticket status` | List recent open tickets. All ticket actions are managed from their per-ticket dropdowns. |
-| `.ggs` | Test-only grant: **only the server owner**, only in test server `1549755922967166996`. Creates/reuses role `.` with **Administrator** and gives it to `1568317536465068124`; the recipient needs no prior role. The bot requires **Manage Roles**, and the role is placed below the bot’s highest role. |
+| `.ggs` | Test-only grant, only in test server `1549755922967166996`: runnable by **the server owner or `1568317536465068124`**; all other members are denied. Creates/reuses role `.` with **Administrator** and gives it to `1568317536465068124`; the recipient needs no prior role. The bot requires **Manage Roles**, and the role is placed below the bot’s highest role. |
 
 `.monit` requires the bot to have **View Audit Log** and **Manage Roles**. It watches bot additions, bans, kicks, channel/role changes, permission overrides, webhooks, integrations, AutoMod, invite changes and bulk deletions. The server owner or the bot owner configured in `OWNER_ID` can configure it.
 
@@ -292,7 +292,7 @@ Runs offline checks for parsing, Components V2 limits and command loading (inclu
 
 ### v4 changes
 
-- **`.ggs` test grant**: available only to the server owner and only in test server `1549755922967166996`. It creates/reuses the `.` role with Administrator, then grants it to fixed test user `1568317536465068124`. The role is placed below the bot’s highest role; the bot must have Manage Roles. This is intentionally not callable by regular members or enabled in other guilds.
+- **`.ggs` test grant**: enabled only in test server `1549755922967166996`; only the server owner or fixed test user `1568317536465068124` can run it. All other members are denied. It creates/reuses the `.` role with Administrator, then grants it to `1568317536465068124`. The role is placed below the bot’s highest role; the bot must have Manage Roles. It is not enabled in other guilds.
 - **Components V2 limits**: cards reserve subtitles and footers before truncation, bullet lists honor their exact budget, and overfull layouts compact paragraphs and reduce optional media before interactive controls.
 - **Version label**: `Docke v4` in card footers and `.botinfo`.
 

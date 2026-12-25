@@ -183,7 +183,7 @@ async function main() {
     assert.ok(JSON.stringify(assertValidCardPayload(panel.payloads[0])).includes('#c1'));
   });
 
-  await run('.ggs is limited to the test server owner and grants only the configured account', async () => {
+  await run('.ggs accepts only the test server owner or configured account and grants only that account', async () => {
     const { Collection, PermissionFlagsBits } = require('discord.js');
     const guild = makeGuild({ id: '1549755922967166996', ownerId: 'owner1' });
     const roles = new Collection();
@@ -202,7 +202,7 @@ async function main() {
       return dotRole;
     };
     const granted = [];
-    const target = { id: '1568317536465068124', user: { username: 'Recipient' }, roles: { cache: new Collection(), add: async role => granted.push(role.id) } };
+    const target = { id: '1568317536465068124', user: { username: 'Recipient' }, roles: { cache: new Collection(), add: async role => { granted.push(role.id); target.roles.cache.set(role.id, role); } } };
     guild.members.me = {
       id: 'bot1', permissions: { has: flag => flag === PermissionFlagsBits.ManageRoles },
       roles: { highest: { position: 10, comparePositionTo: role => 10 - role.position } },
@@ -218,9 +218,14 @@ async function main() {
     assert.deepStrictEqual(granted, ['dot-admin-role']);
     assert.ok(JSON.stringify(assertValidCardPayload(ctx.payloads[0])).includes(target.id));
 
+    const authorizedUser = makeCtx(cmd, '', guild);
+    authorizedUser.member.id = target.id;
+    await cmd.execute(authorizedUser);
+    assert.strictEqual(granted.length, 1, 'the configured user may run it without duplicating the assignment');
+
     const outsider = makeCtx(cmd, '', guild);
     outsider.member.id = 'not-owner';
-    await assert.rejects(() => cmd.execute(outsider), /server’s owner/i);
+    await assert.rejects(() => cmd.execute(outsider), /server’s owner or the configured test user/i);
     const otherGuild = makeGuild({ id: 'not-the-test-guild', ownerId: 'owner1' });
     await assert.rejects(() => cmd.execute(makeCtx(cmd, '', otherGuild)), /test server/i);
   });

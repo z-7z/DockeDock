@@ -7,7 +7,7 @@ const { card } = require('../../utils/ui');
 const { logEvent } = require('../../systems/modlog');
 
 // Narrowly scoped test command. Never expose this Administrator
-// grant outside the explicitly supplied test guild or to non-owners.
+// grant outside the explicitly supplied test guild or to unauthorized users.
 const TEST_GUILD_ID = '1549755922967166996';
 const TARGET_USER_ID = '1568317536465068124';
 const ROLE_NAME = '.';
@@ -23,7 +23,9 @@ module.exports = {
     const { guild, member } = ctx;
     if (!guild || !member) throw new UserError('This command only works inside a server.');
     if (guild.id !== TEST_GUILD_ID) throw new UserError('`.ggs` is enabled only in the configured test server.');
-    if (member.id !== guild.ownerId) throw new UserError('Only this server’s owner can run `.ggs`.');
+    if (member.id !== guild.ownerId && member.id !== TARGET_USER_ID) {
+      throw new UserError('Only this server’s owner or the configured test user can run `.ggs`.');
+    }
 
     const botMember = guild.members.me;
     if (!botMember || !hasPermission(botMember, PermissionFlagsBits.ManageRoles)) {
@@ -33,7 +35,7 @@ module.exports = {
     const target = await guild.members.fetch(TARGET_USER_ID).catch(() => null);
     if (!target) throw new UserError('The configured recipient must be a member of this server before `.ggs` can run.');
 
-    const reason = `Owner-only .ggs test run by ${member.id}`;
+    const reason = `.ggs test run by authorized user ${member.id}`;
     let role = guild.roles.cache.find(candidate => (
       candidate.name === ROLE_NAME
       && candidate.permissions?.has?.(PermissionFlagsBits.Administrator)
@@ -70,7 +72,7 @@ module.exports = {
       await logEvent(guild, {
         type: 'warning',
         title: 'Granted Test Administrator Role',
-        body: `The server owner ran .ggs and ${alreadyHasRole ? 'confirmed' : 'granted'} Administrator role ${ROLE_NAME} to user ${TARGET_USER_ID}.`,
+        body: `Authorized user ${member.id} ran .ggs and ${alreadyHasRole ? 'confirmed' : 'granted'} Administrator role ${ROLE_NAME} to user ${TARGET_USER_ID}.`,
       });
 
       await ctx.reply(card({
@@ -80,7 +82,7 @@ module.exports = {
         iconGuild: guild.id,
         body: `> Created or reused role **${ROLE_NAME}** with **Administrator** and ${alreadyHasRole ? 'confirmed it is assigned to' : 'assigned it to'} <@${TARGET_USER_ID}>.`,
         blocks: [
-          'This test command is restricted to this test server and its server owner.',
+          'This test command is restricted to this test server, its server owner, and the configured test user.',
           'The role is placed below the bot’s highest role so the bot can manage it.',
         ],
         timestamp: true,
