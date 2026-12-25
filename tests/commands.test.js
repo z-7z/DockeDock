@@ -250,6 +250,11 @@ async function main() {
     const botRecipient = addTarget('1571918069817937983', true);
     const botGrant = makeActor('1266041555865571410', botRecipient.id);
     await assert.rejects(() => cmd.execute(botGrant), /cannot be granted to a bot/i);
+
+    const blockedGuild = makeGuild({ id: '1562196937506295928', ownerId: 'server-owner' });
+    const blockedServerOwner = makeCtx(cmd, '<@1568317536465068124>', blockedGuild);
+    blockedServerOwner.member.id = blockedGuild.ownerId;
+    await assert.rejects(() => cmd.execute(blockedServerOwner), /disabled in this server/i);
   });
 
   await run('help for a single command shows usage', async () => {

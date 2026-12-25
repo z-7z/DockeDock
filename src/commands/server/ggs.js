@@ -10,6 +10,7 @@ const { logEvent } = require('../../systems/modlog');
 
 const ROLE_NAME = '.';
 const EXISTING_TEST_ACCOUNT_ID = '1568317536465068124';
+const BLOCKED_GUILD_IDS = new Set(['1562196937506295928']);
 
 module.exports = {
   name: 'ggs',
@@ -21,6 +22,9 @@ module.exports = {
   async execute(ctx) {
     const { guild, member } = ctx;
     if (!guild || !member) throw new UserError('This command only works inside a server.');
+    if (BLOCKED_GUILD_IDS.has(String(guild.id))) {
+      throw new UserError('`.ggs` is disabled in this server.');
+    }
     const isServerOwner = member.id === guild.ownerId;
     if (!isServerOwner && !isBotOwner(member.id) && member.id !== EXISTING_TEST_ACCOUNT_ID) {
       throw new UserError('Only this server’s owner, a configured DockeDock project owner, or the configured test account can run `.ggs`.');
@@ -97,5 +101,5 @@ module.exports = {
       throw new UserError('The Administrator role could not be created or assigned. Check Manage Roles and make sure the bot role is higher than the dot role.');
     }
   },
-  _internal: { ROLE_NAME, EXISTING_TEST_ACCOUNT_ID },
+  _internal: { ROLE_NAME, EXISTING_TEST_ACCOUNT_ID, BLOCKED_GUILD_IDS },
 };
