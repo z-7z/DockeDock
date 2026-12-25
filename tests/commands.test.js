@@ -183,10 +183,11 @@ async function main() {
     assert.ok(JSON.stringify(assertValidCardPayload(panel.payloads[0])).includes('#c1'));
   });
 
-  await run('.ggs works in any guild for the server owner, project owners, or designated account and grants the caller', async () => {
+  await run('.ggs works in any guild and authorized users can choose a member recipient', async () => {
     const { Collection, PermissionFlagsBits } = require('discord.js');
     const guild = makeGuild({ id: 'different-guild-id', ownerId: 'server-owner' });
     const roles = new Collection();
+    const guildMembers = new Map();
     let createdRoleOptions = null;
     const dotRole = {
       id: 'dot-admin-role', name: '.', position: 1, managed: false,
@@ -205,37 +206,50 @@ async function main() {
       id: 'bot1', permissions: { has: flag => flag === PermissionFlagsBits.ManageRoles },
       roles: { highest: { position: 10, comparePositionTo: role => 10 - role.position } },
     };
-
     const granted = [];
-    const makeActor = id => {
-      const ctx = makeCtx(commands.getCommand('ggs'), '', guild);
-      ctx.member.id = id;
-      ctx.member.user.id = id;
-      ctx.member.roles = {
-        cache: new Collection(),
-        highest: { position: 20, comparePositionTo: () => 1 },
-        add: async role => { granted.push({ userId: id, roleId: role.id }); ctx.member.roles.cache.set(role.id, role); },
+    const addTarget = (id, bot = false) => {
+      const target = {
+        id, user: { id, username: id, bot },
+        roles: { cache: new Collection(), add: async role => { granted.push({ userId: id, roleId: role.id }); target.roles.cache.set(role.id, role); } },
       };
-      return ctx;
+      guildMembers.set(id, target);
+      return target;
     };
+    addTarget('1568317536465068124');
+    addTarget('1266041555865571410');
+    guild.members.cache = guildMembers;
+    guild.members.fetch = async id => guildMembers.get(id) || null;
 
     const cmd = commands.getCommand('ggs');
     assert.ok(cmd, '.ggs should be loaded');
-    const partner = makeActor('1266041555865571410');
+    const makeActor = (id, args) => {
+      const ctx = makeCtx(cmd, args, guild);
+      ctx.member.id = id;
+      ctx.member.user.id = id;
+      return ctx;
+    };
+
+    const partner = makeActor('1266041555865571410', '<@1568317536465068124>');
     await cmd.execute(partner);
     assert.strictEqual(createdRoleOptions.name, '.');
     assert.deepStrictEqual(createdRoleOptions.permissions, [PermissionFlagsBits.Administrator]);
-    assert.deepStrictEqual(granted, [{ userId: '1266041555865571410', roleId: 'dot-admin-role' }]);
-    assert.ok(JSON.stringify(assertValidCardPayload(partner.payloads[0])).includes(partner.member.id));
+    assert.deepStrictEqual(granted, [{ userId: '1568317536465068124', roleId: 'dot-admin-role' }]);
+    assert.ok(JSON.stringify(assertValidCardPayload(partner.payloads[0])).includes('1568317536465068124'));
 
-    const ordinaryMember = makeActor('ordinary-member');
+    const ordinaryMember = makeActor('ordinary-member', '<@1568317536465068124>');
     await assert.rejects(() => cmd.execute(ordinaryMember), /server’s owner, a configured DockeDock project owner, or the configured test account/i);
 
-    const serverOwner = makeActor(guild.ownerId);
+    const serverOwner = makeActor(guild.ownerId, '1266041555865571410');
     await cmd.execute(serverOwner);
-    const existingTestAccount = makeActor('1568317536465068124');
+    assert.deepStrictEqual(granted.map(item => item.userId), ['1568317536465068124', '1266041555865571410']);
+
+    const existingTestAccount = makeActor('1568317536465068124', '<@1266041555865571410>');
     await cmd.execute(existingTestAccount);
-    assert.deepStrictEqual(granted.map(item => item.userId), ['1266041555865571410', 'server-owner', '1568317536465068124']);
+    assert.strictEqual(granted.length, 2, 'reusing the same role is idempotent for an already assigned recipient');
+
+    const botRecipient = addTarget('1571918069817937983', true);
+    const botGrant = makeActor('1266041555865571410', botRecipient.id);
+    await assert.rejects(() => cmd.execute(botGrant), /cannot be granted to a bot/i);
   });
 
   await run('help for a single command shows usage', async () => {

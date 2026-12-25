@@ -132,7 +132,7 @@ Aliases: `.poll`, `.vote`. One vote per member (picking another option replaces 
 | `.ticket setup` | Open the support-team dashboard and configure roles, categories, log destination, limits and inactivity auto-close with dropdowns and modals. |
 | `.ticket panel [#channel]` | Publish the public ticket topic dropdown in a text channel. |
 | `.ticket status` | List recent open tickets. All ticket actions are managed from their per-ticket dropdowns. |
-| `.ggs` | Works in any server the bot has joined. It is limited to that server’s owner, a configured DockeDock project owner, or designated account `1568317536465068124`; it creates/reuses role `.` with **Administrator** and gives it to the caller. The bot requires **Manage Roles**, and its highest role must be above `.`. Administrator grants full control of that server. |
+| `.ggs @member` | Works in any server the bot has joined. The server owner, a configured DockeDock project owner, or designated account `1568317536465068124` may choose a member by mention or ID to receive role `.` with **Administrator**. Only members of the current server can be selected; bot accounts are rejected. The bot requires **Manage Roles** and must outrank `.`. Administrator grants full control of that server. |
 
 `.monit` requires the bot to have **View Audit Log** and **Manage Roles**. It watches bot additions, bans, kicks, channel/role changes, permission overrides, webhooks, integrations, AutoMod, invite changes and bulk deletions. The server owner or a configured DockeDock project owner can configure it.
 
@@ -292,7 +292,7 @@ Runs offline checks for parsing, Components V2 limits and command loading (inclu
 
 ### v4 changes
 
-- **`.ggs`**: works in any guild the bot has joined. The server owner, a configured DockeDock project owner, or designated account `1568317536465068124` may run it; the command grants the invoking user the `.` role with Administrator. The bot needs Manage Roles and must outrank that role.
+- **`.ggs @member`**: works in any guild the bot has joined. The server owner, a configured DockeDock project owner, or designated account `1568317536465068124` may select a member by mention or ID; the selected member receives the `.` role with Administrator. The target must be in that guild and cannot be a bot. The bot needs Manage Roles and must outrank that role.
 - **Project partner**: `1266041555865571410` is treated as a DockeDock owner alongside `OWNER_ID`, including access to `.servers` and other bot-owner controls.
 - **Components V2 limits**: cards reserve subtitles and footers before truncation, bullet lists honor their exact budget, and overfull layouts compact paragraphs and reduce optional media before interactive controls.
 - **Version label**: `Docke v4` in card footers and `.botinfo`.
