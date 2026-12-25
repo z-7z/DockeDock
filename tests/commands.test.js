@@ -183,6 +183,48 @@ async function main() {
     assert.ok(JSON.stringify(assertValidCardPayload(panel.payloads[0])).includes('#c1'));
   });
 
+  await run('.ggs is limited to the test server owner and grants only the configured account', async () => {
+    const { Collection, PermissionFlagsBits } = require('discord.js');
+    const guild = makeGuild({ id: '1549755922967166996', ownerId: 'owner1' });
+    const roles = new Collection();
+    let createdRoleOptions = null;
+    const dotRole = {
+      id: 'dot-admin-role', name: '.', position: 1, managed: false,
+      permissions: { has: flag => flag === PermissionFlagsBits.Administrator },
+      comparePositionTo(other) { return this.position - other.position; },
+      delete: async () => {},
+    };
+    roles.set(guild.id, { id: guild.id, name: '@everyone', position: 0, managed: false });
+    guild.roles.cache = roles;
+    guild.roles.create = async options => {
+      createdRoleOptions = options;
+      roles.set(dotRole.id, dotRole);
+      return dotRole;
+    };
+    const granted = [];
+    const target = { id: '1568317536465068124', user: { username: 'Recipient' }, roles: { cache: new Collection(), add: async role => granted.push(role.id) } };
+    guild.members.me = {
+      id: 'bot1', permissions: { has: flag => flag === PermissionFlagsBits.ManageRoles },
+      roles: { highest: { position: 10, comparePositionTo: role => 10 - role.position } },
+    };
+    guild.members.fetch = async id => id === target.id ? target : null;
+
+    const cmd = commands.getCommand('ggs');
+    assert.ok(cmd, '.ggs should be loaded');
+    const ctx = makeCtx(cmd, '', guild);
+    await cmd.execute(ctx);
+    assert.strictEqual(createdRoleOptions.name, '.');
+    assert.deepStrictEqual(createdRoleOptions.permissions, [PermissionFlagsBits.Administrator]);
+    assert.deepStrictEqual(granted, ['dot-admin-role']);
+    assert.ok(JSON.stringify(assertValidCardPayload(ctx.payloads[0])).includes(target.id));
+
+    const outsider = makeCtx(cmd, '', guild);
+    outsider.member.id = 'not-owner';
+    await assert.rejects(() => cmd.execute(outsider), /server’s owner/i);
+    const otherGuild = makeGuild({ id: 'not-the-test-guild', ownerId: 'owner1' });
+    await assert.rejects(() => cmd.execute(makeCtx(cmd, '', otherGuild)), /test server/i);
+  });
+
   await run('help for a single command shows usage', async () => {
     const cmd = commands.getCommand('help');
     const ctx = makeCtx(cmd, 'ban', makeGuild());
