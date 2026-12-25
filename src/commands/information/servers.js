@@ -1,8 +1,8 @@
 'use strict';
 
 const { PermissionFlagsBits } = require('discord.js');
-const config = require('../../config');
 const { UserError } = require('../../utils/errors');
+const { isBotOwner } = require('../../utils/owners');
 const { card, escapeText, payloadFromCard } = require('../../utils/ui');
 
 const PAGE_SIZE = 10;
@@ -102,8 +102,8 @@ module.exports = {
   cooldown: 3,
   async execute(ctx) {
     const userId = ctx.author?.id || ctx.member?.id;
-    if (!config.ownerId || userId !== config.ownerId) {
-      throw new UserError('Only the configured bot owner can use `.servers`.');
+    if (!isBotOwner(userId)) {
+      throw new UserError('Only a configured bot owner can use `.servers`.');
     }
     const guildCache = ctx.client?.guilds?.cache;
     if (!guildCache || typeof guildCache.values !== 'function') {

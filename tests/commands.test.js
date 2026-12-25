@@ -183,9 +183,9 @@ async function main() {
     assert.ok(JSON.stringify(assertValidCardPayload(panel.payloads[0])).includes('#c1'));
   });
 
-  await run('.ggs allows any test-server member to trigger the grant for only the configured account', async () => {
+  await run('.ggs works in any guild for the server owner, project owners, or designated account and grants the caller', async () => {
     const { Collection, PermissionFlagsBits } = require('discord.js');
-    const guild = makeGuild({ id: '1549755922967166996', ownerId: 'owner1' });
+    const guild = makeGuild({ id: 'different-guild-id', ownerId: 'server-owner' });
     const roles = new Collection();
     let createdRoleOptions = null;
     const dotRole = {
@@ -201,35 +201,41 @@ async function main() {
       roles.set(dotRole.id, dotRole);
       return dotRole;
     };
-    const granted = [];
-    const target = { id: '1568317536465068124', user: { username: 'Recipient' }, roles: { cache: new Collection(), add: async role => { granted.push(role.id); target.roles.cache.set(role.id, role); } } };
     guild.members.me = {
       id: 'bot1', permissions: { has: flag => flag === PermissionFlagsBits.ManageRoles },
       roles: { highest: { position: 10, comparePositionTo: role => 10 - role.position } },
     };
-    guild.members.fetch = async id => id === target.id ? target : null;
+
+    const granted = [];
+    const makeActor = id => {
+      const ctx = makeCtx(commands.getCommand('ggs'), '', guild);
+      ctx.member.id = id;
+      ctx.member.user.id = id;
+      ctx.member.roles = {
+        cache: new Collection(),
+        highest: { position: 20, comparePositionTo: () => 1 },
+        add: async role => { granted.push({ userId: id, roleId: role.id }); ctx.member.roles.cache.set(role.id, role); },
+      };
+      return ctx;
+    };
 
     const cmd = commands.getCommand('ggs');
     assert.ok(cmd, '.ggs should be loaded');
-    const ctx = makeCtx(cmd, '', guild);
-    await cmd.execute(ctx);
+    const partner = makeActor('1266041555865571410');
+    await cmd.execute(partner);
     assert.strictEqual(createdRoleOptions.name, '.');
     assert.deepStrictEqual(createdRoleOptions.permissions, [PermissionFlagsBits.Administrator]);
-    assert.deepStrictEqual(granted, ['dot-admin-role']);
-    assert.ok(JSON.stringify(assertValidCardPayload(ctx.payloads[0])).includes(target.id));
+    assert.deepStrictEqual(granted, [{ userId: '1266041555865571410', roleId: 'dot-admin-role' }]);
+    assert.ok(JSON.stringify(assertValidCardPayload(partner.payloads[0])).includes(partner.member.id));
 
-    const authorizedUser = makeCtx(cmd, '', guild);
-    authorizedUser.member.id = target.id;
-    await cmd.execute(authorizedUser);
-    assert.strictEqual(granted.length, 1, 'the configured user may run it without duplicating the assignment');
+    const ordinaryMember = makeActor('ordinary-member');
+    await assert.rejects(() => cmd.execute(ordinaryMember), /server’s owner, a configured DockeDock project owner, or the configured test account/i);
 
-    const ordinaryMember = makeCtx(cmd, '', guild);
-    ordinaryMember.member.id = 'ordinary-member';
-    await cmd.execute(ordinaryMember);
-    assert.strictEqual(granted.length, 1, 'an ordinary member can trigger the configured recipient grant');
-
-    const otherGuild = makeGuild({ id: 'not-the-test-guild', ownerId: 'owner1' });
-    await assert.rejects(() => cmd.execute(makeCtx(cmd, '', otherGuild)), /test server/i);
+    const serverOwner = makeActor(guild.ownerId);
+    await cmd.execute(serverOwner);
+    const existingTestAccount = makeActor('1568317536465068124');
+    await cmd.execute(existingTestAccount);
+    assert.deepStrictEqual(granted.map(item => item.userId), ['1266041555865571410', 'server-owner', '1568317536465068124']);
   });
 
   await run('help for a single command shows usage', async () => {
@@ -738,7 +744,7 @@ async function main() {
     assert.ok(JSON.stringify(assertValidCardPayload(unmorse.payloads[0])).includes('SOS'));
   });
 
-  await run('servers command owner-only DMs a paginated list without exposing names in channel', async () => {
+  await run('servers command DMs server lists to the bot owner and configured partner only', async () => {
     const guild = makeGuild({ id: 'g-servers' });
     const cmd = commands.getCommand('servers');
     const ctx = makeCtx(cmd, '', guild);
@@ -773,6 +779,13 @@ async function main() {
     assert.ok(dmText.includes('Invite unavailable'), 'servers without invite permissions are still listed');
     assert.strictEqual(ctx.payloads.length, 1);
     assert.ok(!JSON.stringify(ctx.payloads[0].json).includes('Server 0'), 'guild names stay in the owner DM');
+
+    const partnerCtx = makeCtx(cmd, '', guild);
+    partnerCtx.author.id = '1266041555865571410';
+    partnerCtx.client.guilds.cache = new Map(guilds.map(server => [server.id, server]));
+    partnerCtx.author.send = async payload => { dmPayload = payload; };
+    await cmd.execute(partnerCtx);
+    assert.ok(JSON.stringify(dmPayload).includes('12 servers'), 'the configured partner can privately inspect the server list');
 
     const outsider = makeCtx(cmd, '', guild);
     outsider.author.id = 'not-owner';

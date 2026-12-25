@@ -25,7 +25,7 @@ const {
   PermissionsBitField,
   OAuth2Scopes,
 } = require('discord.js');
-const config = require('../config');
+const { getBotOwnerIds, isBotOwner } = require('../utils/owners');
 const { createLogger } = require('../utils/logger');
 const { UserError, friendlyDiscordError } = require('../utils/errors');
 const {
@@ -84,14 +84,9 @@ function setPartnerChannelName(ownerGuildId, name) {
   return setSetting(ownerGuildId, PARTNER_CHANNEL_KEY, name || null);
 }
 
-/** True when the user is the configured bot owner. */
-function isBotOwner(userId) {
-  return Boolean(config.ownerId && config.ownerId === String(userId || ''));
-}
-
-/** The `.partner` command and every partner button require the bot owner. */
+/** The `.partner` command and every partner button require a configured bot owner. */
 function assertBotOwner(userId) {
-  if (!config.ownerId) {
+  if (!getBotOwnerIds().length) {
     throw new UserError(
       'The bot owner is not configured. Set `OWNER_ID` in the bot environment to your Discord user ID and restart the bot.',
       { title: 'Docke Error' },

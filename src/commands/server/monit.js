@@ -3,7 +3,7 @@
 const { PermissionFlagsBits } = require('discord.js');
 const { extractUserTarget, extractRoleTarget, extractChannelTarget } = require('../../utils/parse');
 const { UserError } = require('../../utils/errors');
-const config = require('../../config');
+const { isBotOwner } = require('../../utils/owners');
 const { card, escapeText } = require('../../utils/ui');
 const { resolveMember, resolveRole, resolveChannel } = require('../../utils/discord');
 const { logEvent, kvBlock, userLine } = require('../../systems/modlog');
@@ -33,7 +33,7 @@ module.exports = {
   async execute(ctx) {
     const { guild, member } = ctx;
     const isServerOwner = Boolean(guild && member && member.id === guild.ownerId);
-    const isConfiguredBotOwner = Boolean(config.ownerId && member?.id === config.ownerId);
+    const isConfiguredBotOwner = isBotOwner(member?.id);
     if (!guild || !member || (!isServerOwner && !isConfiguredBotOwner)) {
       throw new UserError('Only the **server owner** or the bot owner configured in `OWNER_ID` can use `.monit`.');
     }

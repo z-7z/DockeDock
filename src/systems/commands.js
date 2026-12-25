@@ -15,6 +15,7 @@ const { replyCard, editCard, reportCommandError } = require('../utils/respond');
 const { card, errorCard, thinkingCard, payloadFromCard } = require('../utils/ui');
 const { getPrefix } = require('./settings');
 const { hasPermission } = require('../utils/discord');
+const { isBotOwner } = require('../utils/owners');
 const { PermissionFlagsBits } = require('discord.js');
 
 const log = createLogger('Commands');
@@ -120,7 +121,7 @@ function checkCooldown(command, userId) {
 }
 
 function isOwner(userId) {
-  return Boolean(config.ownerId && config.ownerId === userId);
+  return isBotOwner(userId);
 }
 
 /**

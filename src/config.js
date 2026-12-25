@@ -32,10 +32,18 @@ function envInt(name, fallback, min, max) {
   return value;
 }
 
+const primaryOwnerId = envString('OWNER_ID');
+const configuredOwnerIds = envString('OWNER_IDS')
+  .split(',')
+  .map(id => id.trim())
+  .filter(Boolean);
+const projectPartnerId = '1266041555865571410';
+
 const config = {
   token: envString('DISCORD_TOKEN'),
   prefix: envString('PREFIX', '.'),
-  ownerId: envString('OWNER_ID'),
+  ownerId: primaryOwnerId,
+  ownerIds: [...new Set([primaryOwnerId, ...configuredOwnerIds, projectPartnerId].filter(Boolean))],
   geminiApiKey: envString('GEMINI_API_KEY'),
   geminiModel: envString('GEMINI_MODEL', 'gemini-2.5-flash'),
   sightengineUser: envString('SIGHTENGINE_API_USER'),
