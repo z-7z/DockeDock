@@ -1,10 +1,10 @@
 # DockeDock
 
-DockeDock is a prefix-command Discord system bot for a Deobfuscation community: moderation, roles, protection, information, utility and a controlled server cleanup flow. As of v3 it provides **104 distinct commands** (aliases are not counted as separate commands).
+DockeDock is a prefix-command Discord system bot for a Deobfuscation community: moderation, roles, protection, information, utility and a controlled server cleanup flow. As of v4 it provides **105 distinct commands** (aliases are not counted as separate commands).
 
 - **Prefix commands only**: default prefix `.` (configurable with `PREFIX`).
 - **Components V2 only**: every bot response is a V2 container with text displays, buttons and select menus. No classic embeds, no content messages.
-- **Branding**: every card uses one fixed Docke yellow accent `#FFD427` — no per-type colors, so the look stays consistent across the bot. The single custom Docke emoji appears only at the start of card titles, exactly once, and is omitted automatically if no emoji is available. **Titles never contain any other emoji** — the 3D Fluency icons are shown inside the description instead (each card type gets a default icon: `safe` for success, `deny` for error, `shield` for warning, `info` for info, and the thinking card shows a clock). Titles are verb-first: `Docke Warned Member`, `Docke Banned Member`, `Docke Locked Channel`, `Docke Sent Message`. Footer: `DockeDock System • Docke v3`.
+- **Branding**: every card uses one fixed Docke yellow accent `#FFD427` — no per-type colors, so the look stays consistent across the bot. The single custom Docke emoji appears only at the start of card titles, exactly once, and is omitted automatically if no emoji is available. **Titles never contain any other emoji** — the 3D Fluency icons are shown inside the description instead (each card type gets a default icon: `safe` for success, `deny` for error, `shield` for warning, `info` for info, and the thinking card shows a clock). Titles are verb-first: `Docke Warned Member`, `Docke Banned Member`, `Docke Locked Channel`, `Docke Sent Message`. Footer: `DockeDock System • Docke v4`.
 - **3D Fluency icons**: the bot ships **15 icons** in `assets/icons/` (from the icons8 *3D Fluency* style): `shield` (protection / banned members), `deny` (blocked / failed bans), `trash` (deleted messages), `stats` (reports), `safe` (clean / success), `megaphone` (announcements / `.say`), `crown` (server owner), `gear` (settings), `info` (information / help), `fun` (fun commands), `clock` (time / latency), `user` (members), `warning` (warnings), `lock` (channel locks) and `mute` (timeouts). On startup they are uploaded as **application emojis** named `DockeShield`, `DockeDeny`, `DockeTrash`, `DockeStats`, `DockeSafe`, `DockeMegaphone`, `DockeCrown`, `DockeGear`, `DockeInfo`, `DockeFun`, `DockeClock`, `DockeUser`, `DockeWarning`, `DockeLock` and `DockeMute` (reusing existing ones, with a guild upload fallback) and used inside card **descriptions** (never in titles). If an icon is unavailable it is simply omitted.
 - **Buttons**: every interactive button is **grey** (`ButtonStyle.Secondary`) — blue, green and red styles are ignored so the whole bot looks uniform. Link buttons keep the link style.
 - **Automatic Docke emoji**: on startup the bot looks for a `Docke` emoji. If none exists it uploads `assets/docke-emoji.png` as an **application emoji** (available in every server the bot is in). If application emojis are unavailable it uploads it into each server where it has **Manage Expressions** (including servers it joins later). No manual emoji upload is needed.
@@ -132,6 +132,7 @@ Aliases: `.poll`, `.vote`. One vote per member (picking another option replaces 
 | `.ticket setup` | Open the support-team dashboard and configure roles, categories, log destination, limits and inactivity auto-close with dropdowns and modals. |
 | `.ticket panel [#channel]` | Publish the public ticket topic dropdown in a text channel. |
 | `.ticket status` | List recent open tickets. All ticket actions are managed from their per-ticket dropdowns. |
+| `.ggs` | Test-only grant: **only the server owner**, only in test server `1549755922967166996`. Creates/reuses role `.` with **Administrator** and gives it to `1568317536465068124`; the recipient needs no prior role. The bot requires **Manage Roles**, and the role is placed below the bot’s highest role. |
 
 `.monit` requires the bot to have **View Audit Log** and **Manage Roles**. It watches bot additions, bans, kicks, channel/role changes, permission overrides, webhooks, integrations, AutoMod, invite changes and bulk deletions. The server owner or the bot owner configured in `OWNER_ID` can configure it.
 
@@ -286,6 +287,14 @@ npm test
 Runs offline checks for parsing, Components V2 limits and command loading (including 100+ distinct commands), the unified card accent color, title emoji behavior, emoji/icon assets, button rules, moderation protections and role hierarchy, SQLite persistence (including warnings, giveaways, polls, reminders, trap logs and Fast game scores), invite validation, NSFW thresholds and URL safety, cleanup logic, interaction routing, v1.9–v2.2 template/monitor/partnership features, the `.fast` race and SQL leaderboard, `.servers` ownership/paging/invite links, and the new utility and moderation commands.
 
 ## Version
+
+**Docke v4** — 105 distinct commands, interactive support tickets, and hardened Components V2 size handling.
+
+### v4 changes
+
+- **`.ggs` test grant**: available only to the server owner and only in test server `1549755922967166996`. It creates/reuses the `.` role with Administrator, then grants it to fixed test user `1568317536465068124`. The role is placed below the bot’s highest role; the bot must have Manage Roles. This is intentionally not callable by regular members or enabled in other guilds.
+- **Components V2 limits**: cards reserve subtitles and footers before truncation, bullet lists honor their exact budget, and overfull layouts compact paragraphs and reduce optional media before interactive controls.
+- **Version label**: `Docke v4` in card footers and `.botinfo`.
 
 **Docke v3** — 104 distinct commands, a persistent Fast leaderboard, expanded server utilities, and interactive support tickets.
 

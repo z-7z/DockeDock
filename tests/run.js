@@ -636,7 +636,7 @@ async function main() {
     commands.loadCommands();
     const loaded = commands.getCommands();
     assert.ok(loaded.size >= 100, `expected 100+ unique commands, found ${loaded.size}`);
-    assert.strictEqual(loaded.size, 104, 'v3 ships 104 distinct commands including ticket management');
+    assert.strictEqual(loaded.size, 105, 'v4 ships 105 distinct commands including the test grant command');
     const expected = [
       'faststats', 'accountage', 'joined', 'servercreated', 'serverowner', 'serverid',
       'channelcount', 'rolecount', 'botcount', 'humancount', 'boostcount', 'emojicount', 'stickercount',
@@ -710,7 +710,7 @@ async function main() {
     const json = ui.card({ type: 'info', title: 'Docke Help', body: 'Body', timestamp: true }).toJSON();
     const text = JSON.stringify(json);
     assert.ok(text.includes('DockeDock System'), 'footer brand missing');
-    assert.ok(text.includes('Docke v3'), 'version label missing from footer');
+    assert.ok(text.includes('Docke v4'), 'version label missing from footer');
     const titleNode = json.components[0];
     const title = titleNode.content || titleNode.components?.[0]?.content || '';
     assert.ok(title.startsWith('## '), 'title must be a heading');
@@ -759,7 +759,7 @@ async function main() {
     assert.strictEqual(json.components[1].spacing, 2, 'the header divider must use Large spacing');
     const check = ui.validateCard(json);
     assert.ok(check.componentsOk && check.textOk);
-    assert.ok(JSON.stringify(json).includes('Docke v3'));
+    assert.ok(JSON.stringify(json).includes('Docke v4'));
   });
 
   await test('v1.2 subtitle option renders a small header line under the title', async () => {
@@ -3026,7 +3026,7 @@ async function main() {
     assert.ok(helpText.includes('`.delwarns`') || helpText.includes('delwarns'), 'aliases must be listed for commands that have them');
     const botinfoText = await runCommand('botinfo');
     assert.ok(botinfoText.includes('Version'), 'botinfo must show the version');
-    assert.ok(botinfoText.includes('Docke v3'), 'botinfo must show the current version label');
+    assert.ok(botinfoText.includes('Docke v4'), 'botinfo must show the current version label');
     assert.ok(botinfoText.includes('Memory'), 'botinfo must show memory usage');
     assert.ok(botinfoText.includes('Icons'), 'botinfo must show the icon count');
     assert.ok(botinfoText.includes('Database'), 'botinfo must show the database state');
