@@ -21,7 +21,8 @@ function roleSetupIssue(guild, role) {
   // low-ranked target, then re-check against the joining member at runtime.
   const target = {
     id: 'autorole-validation',
-    roles: { highest: { id: 'autorole-validation', position: -1 } },
+    // discord.js compares real Role objects only; @everyone is the lowest one.
+    roles: { highest: guild.roles.everyone },
     user: { id: 'autorole-validation' },
   };
   return roleGuardReason(guild, bot, target, role);

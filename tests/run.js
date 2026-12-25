@@ -4415,6 +4415,45 @@ async function main() {
     assert.strictEqual(typeof status.volumeLikely, 'boolean');
   });
 
+  await test('messageCreate runs commands and records ticket activity', async () => {
+    const db = require('../src/utils/db');
+    const event = require('../src/events/messageCreate');
+    const guildId = 'g-msg-activity';
+    const ticket = db.createTicket(guildId, { channelId: 'c-ticket', openerId: 'u1', openerName: 'u1', categoryKey: 'support' });
+    db.updateTicket(guildId, ticket.id, { status: 'open', lastActivityAt: 1 });
+    await event.execute({
+      guild: { id: guildId }, author: { id: 'u1', bot: false }, content: '',
+      channel: { id: 'c-ticket', topic: 'DockeTicket:1' }, channelId: 'c-ticket', createdTimestamp: 5000,
+      client: {}, attachments: new Map(), embeds: [],
+    });
+    assert.strictEqual(db.getTicket(guildId, ticket.id).last_activity_at, 5000);
+  });
+
+  await test('autorole add compares only real roles', async () => {
+    const command = require('../src/commands/roles/autorole');
+    const settings = require('../src/systems/settings');
+    const roles = new Set();
+    // Like discord.js, refuse to compare against anything that is not a Role.
+    const makeRole = (id, position) => {
+      const role = {
+        id, name: id, position, managed: false, permissions: { has: () => false, toArray: () => [] },
+        comparePositionTo(other) {
+          if (!roles.has(other)) throw new TypeError('Supplied role is not a Role nor a Snowflake.');
+          return this.position - other.position;
+        },
+      };
+      roles.add(role);
+      return role;
+    };
+    const everyone = makeRole('g-autorole-add', 0);
+    const target = makeRole('600000000000000050', 1);
+    const top = makeRole('600000000000000051', 10);
+    const me = { id: 'bot', permissions: { has: () => true }, roles: { highest: top } };
+    const guild = { id: everyone.id, ownerId: 'owner', roles: { everyone, cache: new Map([[target.id, target]]) }, members: { me } };
+    await command.execute({ guild, member: { user: { id: 'owner' } }, rawArgs: `add <@&${target.id}>`, prefix: '.', reply: async () => {} });
+    assert.deepStrictEqual([...settings.getAutoRoleIds(guild.id)], [target.id]);
+  });
+
   // ------------------------------------------------------------- done
   closeDatabase();
 
