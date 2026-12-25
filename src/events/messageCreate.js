@@ -11,6 +11,7 @@ const { card, payloadFromCard, escapeText } = require('../utils/ui');
 const { hasPermission } = require('../utils/discord');
 const { moderateMessage } = require('../systems/nsfw');
 const { handleTrapMessage, handleTrapRoomMessage } = require('../systems/traps');
+const { recordMessage: recordTicketActivity } = require('../systems/tickets');
 
 const log = createLogger('MessageCreate');
 const warnedAuthors = new Map(); // `${guildId}:${userId}` -> timestamp
