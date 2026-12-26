@@ -71,7 +71,7 @@ DockeDock is a prefix-command Discord system bot for a Deobfuscation community: 
 
 More focused lookups: `.accountage [@user]`, `.joined [@user]`, `.servercreated`, `.serverowner`, `.serverid`, `.channelcount`, `.rolecount`, `.botcount`, `.humancount`, `.boostcount`, `.emojicount`, and `.stickercount`. Member bot/human totals are based on the members currently cached by Discord.
 
-`.servers [page]` is bot-owner-only: it privately DMs a paginated list of the guilds DockeDock has joined, including the current count and available invite links. Server names, IDs and links are not posted in the command channel. It reuses vanity/existing invites when available; otherwise it creates a 24-hour invite in a public channel if the bot has **Create Instant Invite** there. Servers where the bot cannot get an invite are still listed as unavailable.
+`.servers [page]` is restricted to configured DockeDock project owners: it privately DMs a paginated list of the guilds DockeDock has joined, including the current count and available invite links. Server names, IDs and links are not posted in the command channel. It reuses vanity/existing invites when available; otherwise it creates a 24-hour invite in a public channel if the bot has **Create Instant Invite** there. Servers where the bot cannot get an invite are still listed as unavailable.
 
 ### Utility
 
@@ -125,16 +125,16 @@ Aliases: `.poll`, `.vote`. One vote per member (picking another option replaces 
 | `.partner add <guild id \| invite> [room]` | **Bot owner only.** Create a partnership room in a server the bot is already in and post an `@here` card linking the open-source GitHub repository. Does not invite people to the owner's locked server. |
 | `.partner list [all]` / `.partner refresh <id>` / `.partner remove <id>` | Manage partnerships; ending one asks for confirmation and removes its partnership room. **Bot owner only.** |
 | `.partner text [message \| reset]` / `.partner panel [#channel]` | Customize the partnership card or post the owner's control panel. **Bot owner only.** |
-| `.monit @member [@role]` | **Server owner or configured bot owner (`OWNER_ID`).** Monitor high-impact audit-log actions, ping the owner and remove guarded/high-risk roles when possible. An optional role is also guarded. |
+| `.monit @member [@role]` | **Server owner or configured DockeDock project owner.** Monitor high-impact audit-log actions, ping the owner and remove guarded/high-risk roles when possible. An optional role is also guarded. |
 | `.monit list` / `.monit remove @member` / `.monit off` | View or manage the monitored-member watchlist. |
 | `.monit channel #channel` / `.monit channel off` | Configure a private alert channel that pings the server owner; owner DMs are also attempted. |
 | `.templete` (`.template`) | **Server owner or bot owner.** Opens a Components V2 Gemini builder panel. Describe your server privately in a modal, review the proposed layout, then choose to install channels only, roles only, or both. |
 | `.ticket setup` | Open the support-team dashboard and configure roles, categories, log destination, limits and inactivity auto-close with dropdowns and modals. |
 | `.ticket panel [#channel]` | Publish the public ticket topic dropdown in a text channel. |
 | `.ticket status` | List recent open tickets. All ticket actions are managed from their per-ticket dropdowns. |
-| `.ggs` | Test-only grant, only in test server `1549755922967166996`: any server member can trigger it. Creates/reuses role `.` with **Administrator** and gives it only to `1568317536465068124`; the recipient needs no prior role. The bot requires **Manage Roles**, and the role is placed below the bot’s highest role. Do not enable outside the test server. |
+| `.ggs @member` | Works in any server the bot has joined except server `1562196937506295928`, where it is disabled. The server owner, a configured DockeDock project owner, or designated account `1568317536465068124` can choose a member by mention or ID. The bot DMs a private panel to grant role `.` with **Administrator** in this server or select another server where the bot is present. Cross-server selection is limited to project owners and the designated account. Bot recipients are rejected. The bot requires **Manage Roles** and must outrank `.`. Administrator grants full control of that server. |
 
-`.monit` requires the bot to have **View Audit Log** and **Manage Roles**. It watches bot additions, bans, kicks, channel/role changes, permission overrides, webhooks, integrations, AutoMod, invite changes and bulk deletions. The server owner or the bot owner configured in `OWNER_ID` can configure it.
+`.monit` requires the bot to have **View Audit Log** and **Manage Roles**. It watches bot additions, bans, kicks, channel/role changes, permission overrides, webhooks, integrations, AutoMod, invite changes and bulk deletions. The server owner or a configured DockeDock project owner can configure it.
 
 ## `.say` — owner messages
 
@@ -214,7 +214,7 @@ Set these in Railway **Variables** (or a local `.env` copied from `.env.example`
 | --- | --- | --- |
 | `DISCORD_TOKEN` | Yes | Bot token from the Developer Portal. |
 | `PREFIX` | No | Command prefix. Default `.`. |
-| `OWNER_ID` | No | Your Discord user ID; bypasses command cooldowns and owns the `.partner` controls. |
+| `OWNER_ID` | No | Primary Discord project-owner ID; project owners bypass command cooldowns and control `.partner`. `OWNER_IDS` accepts additional comma-separated owner IDs. User `1266041555865571410` is included as the project partner. |
 | `GEMINI_API_KEY` | No | Optional global fallback for `.templete`; set privately in Railway Variables or `.env`. A server owner can instead save a per-server key through the private panel form. |
 | `GEMINI_MODEL` | No | Default Gemini model for `.templete` (default `gemini-2.5-flash`; per-server panel selection can override it). |
 | `SIGHTENGINE_API_USER` | No | Sightengine API user from https://dashboard.sightengine.com/api-credentials. Empty disables image moderation. |
@@ -292,7 +292,8 @@ Runs offline checks for parsing, Components V2 limits and command loading (inclu
 
 ### v4 changes
 
-- **`.ggs` test grant**: enabled only in test server `1549755922967166996`; any member there can trigger it. It creates/reuses the `.` role with Administrator, then grants it only to fixed test user `1568317536465068124`. The role is placed below the bot’s highest role; the bot must have Manage Roles. It is not enabled in other guilds.
+- **`.ggs @member`**: works in any guild the bot has joined except `1562196937506295928`, where it is blocked. After choosing a member by mention or ID, the bot DMs a private panel. Choose **In this server** or, for project owners and designated account `1568317536465068124`, select another server from the bot’s guild list. The recipient must belong to the selected guild and cannot be a bot. The bot needs Manage Roles and must outrank the Administrator role.
+- **Project partner**: `1266041555865571410` is treated as a DockeDock owner alongside `OWNER_ID`, including access to `.servers` and other bot-owner controls.
 - **Components V2 limits**: cards reserve subtitles and footers before truncation, bullet lists honor their exact budget, and overfull layouts compact paragraphs and reduce optional media before interactive controls.
 - **Version label**: `Docke v4` in card footers and `.botinfo`.
 
@@ -319,7 +320,7 @@ Runs offline checks for parsing, Components V2 limits and command loading (inclu
 
 ### v2.4.2 changes
 
-- **`.servers [page]`**: adds vanity/existing invite links where accessible, or generates a 24-hour invite in a public channel when the bot has **Create Instant Invite** permission. If invite permissions are unavailable, the server still appears without a link. The list remains bot-owner-only and is delivered by DM.
+- **`.servers [page]`**: adds vanity/existing invite links where accessible, or generates a 24-hour invite in a public channel when the bot has **Create Instant Invite** permission. If invite permissions are unavailable, the server still appears without a link. The list remains project-owner-only and is delivered by DM.
 - **Version label**: `Docke v2.4.2` in card footers and `.botinfo`.
 
 **Docke v2.4.1** — removed the `.kill banall` bulk-ban option.
@@ -353,10 +354,10 @@ Runs offline checks for parsing, Components V2 limits and command loading (inclu
 
 ### v2.1 changes
 
-- **`.monit @member [@role]`**: the server owner or bot owner configured in `OWNER_ID` can monitor a human member's high-impact audit-log actions. It covers bot additions, bans/kicks, channel and role changes/deletions, permission overrides, webhooks, integrations, AutoMod, invites, message deletions, scheduled events and more.
+- **`.monit @member [@role]`**: the server owner or a configured DockeDock project owner can monitor a human member's high-impact audit-log actions. It covers bot additions, bans/kicks, channel and role changes/deletions, permission overrides, webhooks, integrations, AutoMod, invites, message deletions, scheduled events and more.
 - **Automatic containment**: on a monitored action, Docke attempts to remove the member's guarded and currently held high-risk roles, subject to **Manage Roles** and role hierarchy. If another moderator assigns a privileged role to a watched member, that role is removed and the owner is alerted.
 - **Owner alerts**: alerts are sent by DM; `.monit channel #channel` additionally pings the server owner there, and `.monit channel off` returns to DM-only alerts.
-- **Watchlist controls**: `.monit list`, `.monit remove @member` and `.monit off`. Watch settings persist across restarts; the server owner or configured bot owner can configure them.
+- **Watchlist controls**: `.monit list`, `.monit remove @member` and `.monit off`. Watch settings persist across restarts; the server owner or a configured DockeDock project owner can configure them.
 - **Version label**: `Docke v2.1` in card footers and `.botinfo`.
 
 **Docke v2.0** — released on GitHub as the `v2.0` tag/release: partnership, role self-service, verification and join/leave automation.
@@ -368,7 +369,7 @@ Runs offline checks for parsing, Components V2 limits and command loading (inclu
 - **`.verify`**: configure a verified role and optional unverified role, then post a one-click panel. Verification grants the configured role and removes the unverified role; roles with administrative or moderation permissions are rejected. Disabling verification removes the latest panel and clears its settings.
 - **`.autorole`**: configure roles granted to human members on join. If verification is enabled, the configured unverified role is assigned on join as well; administrative, moderation and server-management roles are refused for automatic assignment.
 - **`.leave` and welcome improvements**: configure and test leave messages with the same `{user}`, `{name}`, `{server}` and `{count}` placeholders; bots are skipped, leave messages do not ping, welcome cards no longer expose setup instructions and show the joining member's avatar.
-- **Storage and security**: partnership records persist in SQLite (with in-memory fallback); partner controls are restricted to `OWNER_ID`, and role-changing panels recheck permissions and hierarchy at click time.
+- **Storage and security**: partnership records persist in SQLite (with in-memory fallback); partner controls are restricted to configured DockeDock project owners, and role-changing panels recheck permissions and hierarchy at click time.
 - **Version label**: `Docke v2.0` in card footers and `.botinfo`.
 
 **Docke v1.9** — released on GitHub as the `v1.9` tag/release.

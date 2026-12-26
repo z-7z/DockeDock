@@ -12,7 +12,8 @@ module.exports = {
   once: false,
   async execute(interaction) {
     try {
-      if (!interaction.inGuild()) return;
+      const isGgsComponent = String(interaction.customId || '').startsWith('ggs:');
+      if (!interaction.inGuild() && !isGgsComponent) return;
       const handled = await routeInteraction(interaction);
       if (!handled && interaction.isRepliable()) {
         // Unknown or stale component: answer gracefully instead of failing.

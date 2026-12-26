@@ -11,6 +11,7 @@ const {
   PermissionFlagsBits,
 } = require('discord.js');
 const config = require('../config');
+const { isBotOwner } = require('../utils/owners');
 const { createLogger } = require('../utils/logger');
 const { UserError } = require('../utils/errors');
 const { card, kvLines, escapeText, button, actionRow, select, payloadFromCard } = require('../utils/ui');
@@ -49,7 +50,7 @@ const SCOPES = [
 function isAuthorized(interactionOrContext, guild) {
   const memberId = interactionOrContext?.member?.id || interactionOrContext?.user?.id || interactionOrContext?.author?.id;
   const serverOwnerId = guild?.ownerId || interactionOrContext?.guild?.ownerId;
-  return Boolean(memberId && ((config.ownerId && memberId === config.ownerId) || (serverOwnerId && memberId === serverOwnerId)));
+  return Boolean(memberId && (isBotOwner(memberId) || (serverOwnerId && memberId === serverOwnerId)));
 }
 
 function assertAuthorized(interactionOrContext, guild) {

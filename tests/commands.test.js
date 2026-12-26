@@ -183,53 +183,163 @@ async function main() {
     assert.ok(JSON.stringify(assertValidCardPayload(panel.payloads[0])).includes('#c1'));
   });
 
-  await run('.ggs allows any test-server member to trigger the grant for only the configured account', async () => {
+  await run('messageCreate routes .ticket setup and replies with the dropdown', async () => {
+    const guild = makeGuild({ id: 'g-ticket-message', ownerId: 'owner1' });
+    const client = makeCtx(commands.getCommand('ticket'), 'setup', guild).client;
+    client.guilds.cache = new Map([[guild.id, guild]]);
+    const member = {
+      id: guild.ownerId,
+      user: { id: guild.ownerId, username: 'server-owner', bot: false },
+      permissions: { has: () => true, toArray: () => [] },
+      roles: { cache: new Map() },
+    };
+    let responsePayload = null;
+    const message = {
+      guild,
+      member,
+      author: member.user,
+      client,
+      content: '.ticket setup',
+      channelId: 'ticket-setup-channel',
+      channel: { id: 'ticket-setup-channel', topic: null, isTextBased: () => true },
+      createdTimestamp: Date.now(),
+      attachments: new Map(),
+      embeds: [],
+      system: false,
+      reply: async () => ({ edit: async payload => { responsePayload = payload; return { id: 'ticket-setup-response' }; } }),
+    };
+
+    await require('../src/events/messageCreate').execute(message);
+    assert.ok(responsePayload, 'the prefix message should receive a reply');
+    assert.ok(JSON.stringify(responsePayload).includes('ticketadmin:action'), 'the setup dropdown should be in the response');
+  });
+
+  await run('.ggs lets authorized operators choose current or another bot server for the grant', async () => {
     const { Collection, PermissionFlagsBits } = require('discord.js');
-    const guild = makeGuild({ id: '1549755922967166996', ownerId: 'owner1' });
-    const roles = new Collection();
-    let createdRoleOptions = null;
-    const dotRole = {
-      id: 'dot-admin-role', name: '.', position: 1, managed: false,
-      permissions: { has: flag => flag === PermissionFlagsBits.Administrator },
-      comparePositionTo(other) { return this.position - other.position; },
-      delete: async () => {},
+    const makeGgsGuild = (id, name, ownerId) => {
+      const guild = makeGuild({ id, name, ownerId });
+      const roles = new Collection();
+      const everyone = { id, name: '@everyone', position: 0, managed: false };
+      roles.set(id, everyone);
+      guild.roles.everyone = everyone;
+      guild.roles.cache = roles;
+      const dotRole = {
+        id: `dot-role-${id}`, name: '.', position: 1, managed: false,
+        permissions: { has: flag => flag === PermissionFlagsBits.Administrator },
+        comparePositionTo(other) { return this.position - other.position; },
+        delete: async () => {},
+      };
+      let createdOptions = null;
+      guild.roles.create = async options => { createdOptions = options; roles.set(dotRole.id, dotRole); return dotRole; };
+      guild.members.me = {
+        id: 'bot1', permissions: { has: flag => flag === PermissionFlagsBits.ManageRoles },
+        roles: { highest: { position: 10, comparePositionTo: role => 10 - role.position } },
+      };
+      const granted = [];
+      const members = new Collection();
+      const addMember = (memberId, bot = false) => {
+        const target = {
+          id: memberId, user: { id: memberId, username: memberId, bot },
+          roles: { cache: new Collection(), add: async role => { granted.push({ userId: memberId, roleId: role.id }); target.roles.cache.set(role.id, role); } },
+        };
+        members.set(memberId, target);
+        return target;
+      };
+      guild.members.cache = members;
+      guild.members.fetch = async memberId => members.get(memberId) || null;
+      return { guild, dotRole, addMember, granted, get createdOptions() { return createdOptions; } };
     };
-    roles.set(guild.id, { id: guild.id, name: '@everyone', position: 0, managed: false });
-    guild.roles.cache = roles;
-    guild.roles.create = async options => {
-      createdRoleOptions = options;
-      roles.set(dotRole.id, dotRole);
-      return dotRole;
-    };
-    const granted = [];
-    const target = { id: '1568317536465068124', user: { username: 'Recipient' }, roles: { cache: new Collection(), add: async role => { granted.push(role.id); target.roles.cache.set(role.id, role); } } };
-    guild.members.me = {
-      id: 'bot1', permissions: { has: flag => flag === PermissionFlagsBits.ManageRoles },
-      roles: { highest: { position: 10, comparePositionTo: role => 10 - role.position } },
-    };
-    guild.members.fetch = async id => id === target.id ? target : null;
+
+    const current = makeGgsGuild('current-test-guild', 'Current Test', 'server-owner');
+    const remote = makeGgsGuild('remote-test-guild', 'Remote Test', 'remote-owner');
+    const blocked = makeGgsGuild('1562196937506295928', 'Blocked Test', 'blocked-owner');
+    const remoteTarget = remote.addMember('1568317536465068124');
+    const currentTarget = current.addMember('1266041555865571410');
+    const botTarget = remote.addMember('1571918069817937983', true);
+    const guildCache = new Map([[current.guild.id, current.guild], [remote.guild.id, remote.guild], [blocked.guild.id, blocked.guild]]);
 
     const cmd = commands.getCommand('ggs');
     assert.ok(cmd, '.ggs should be loaded');
-    const ctx = makeCtx(cmd, '', guild);
-    await cmd.execute(ctx);
-    assert.strictEqual(createdRoleOptions.name, '.');
-    assert.deepStrictEqual(createdRoleOptions.permissions, [PermissionFlagsBits.Administrator]);
-    assert.deepStrictEqual(granted, ['dot-admin-role']);
-    assert.ok(JSON.stringify(assertValidCardPayload(ctx.payloads[0])).includes(target.id));
+    const partner = makeCtx(cmd, '<@1568317536465068124>', current.guild);
+    partner.member.id = '1266041555865571410';
+    partner.member.user.id = partner.member.id;
+    partner.author.id = partner.member.id;
+    partner.client.guilds.cache = guildCache;
+    partner.author.send = async payload => { partner.dmPayload = payload; };
+    await cmd.execute(partner);
+    const startText = JSON.stringify(partner.dmPayload);
+    assert.ok(startText.includes('In this server'));
+    assert.ok(startText.includes('Select a server'));
+    assert.ok(JSON.stringify(assertValidCardPayload(partner.payloads[0])).includes('sent the `.ggs` setup panel to your DMs'));
+    assert.deepStrictEqual(remote.granted, []);
 
-    const authorizedUser = makeCtx(cmd, '', guild);
-    authorizedUser.member.id = target.id;
-    await cmd.execute(authorizedUser);
-    assert.strictEqual(granted.length, 1, 'the configured user may run it without duplicating the assignment');
+    const sessionId = [...cmd._internal.sessions.keys()].at(-1);
+    const makeInteraction = (userId, values = []) => ({
+      user: { id: userId }, guildId: null, client: { guilds: { cache: guildCache } }, values,
+      deferred: false, replied: false, customId: '',
+      inGuild: () => false,
+      isButton: () => false,
+      isAnySelectMenu: () => false,
+      isModalSubmit: () => false,
+      isRepliable: () => true,
+      async update(payload) { this.replied = true; this.payload = payload; },
+      async deferUpdate() { this.deferred = true; },
+      async editReply(payload) { this.replied = true; this.payload = payload; },
+    });
 
-    const ordinaryMember = makeCtx(cmd, '', guild);
-    ordinaryMember.member.id = 'ordinary-member';
-    await cmd.execute(ordinaryMember);
-    assert.strictEqual(granted.length, 1, 'an ordinary member can trigger the configured recipient grant');
+    const showServers = makeInteraction(partner.member.id);
+    await cmd._internal.handleButton(showServers, { action: 'servers', rest: [sessionId, '0'] });
+    const serverListText = JSON.stringify(showServers.payload);
+    assert.ok(serverListText.includes(remote.guild.id), 'the bot’s other guild appears with its ID');
+    assert.ok(!serverListText.includes(blocked.guild.id), 'the denied guild is omitted from choices');
 
-    const otherGuild = makeGuild({ id: 'not-the-test-guild', ownerId: 'owner1' });
-    await assert.rejects(() => cmd.execute(makeCtx(cmd, '', otherGuild)), /test server/i);
+    const chooseRemote = makeInteraction(partner.member.id, [remote.guild.id]);
+    await cmd._internal.handleSelect(chooseRemote, { action: 'choose', rest: [sessionId, '0'] });
+    assert.deepStrictEqual(remote.granted, [{ userId: remoteTarget.id, roleId: `dot-role-${remote.guild.id}` }]);
+    assert.deepStrictEqual(current.granted, []);
+    assert.strictEqual(remote.createdOptions.name, '.');
+    assert.deepStrictEqual(remote.createdOptions.permissions, [PermissionFlagsBits.Administrator]);
+    assert.ok(JSON.stringify(chooseRemote.payload).includes(remoteTarget.id));
+
+    const currentGrant = makeCtx(cmd, '<@1266041555865571410>', current.guild);
+    currentGrant.member.id = '1266041555865571410';
+    currentGrant.author.id = currentGrant.member.id;
+    currentGrant.client.guilds.cache = guildCache;
+    currentGrant.author.send = async payload => { currentGrant.dmPayload = payload; };
+    await cmd.execute(currentGrant);
+    const currentSession = [...cmd._internal.sessions.keys()].at(-1);
+    const chooseCurrent = makeInteraction(currentGrant.member.id);
+    chooseCurrent.customId = `ggs:current:${currentSession}`;
+    chooseCurrent.isButton = () => true;
+    const interactionEvent = require('../src/events/interactionCreate');
+    await interactionEvent.execute(chooseCurrent);
+    assert.deepStrictEqual(current.granted, [{ userId: currentTarget.id, roleId: `dot-role-${current.guild.id}` }]);
+
+    const ownerOnly = makeCtx(cmd, '<@1568317536465068124>', current.guild);
+    ownerOnly.member.id = current.guild.ownerId;
+    ownerOnly.author.id = ownerOnly.member.id;
+    ownerOnly.author.send = async payload => { ownerOnly.dmPayload = payload; };
+    await cmd.execute(ownerOnly);
+    const ownerText = JSON.stringify(ownerOnly.dmPayload);
+    assert.ok(ownerText.includes('In this server'));
+    assert.ok(!ownerText.includes('Select a server'), 'ordinary server owners can only grant in their own server');
+
+    const botGrant = makeCtx(cmd, `<@${botTarget.id}>`, current.guild);
+    botGrant.member.id = '1266041555865571410';
+    botGrant.author.id = botGrant.member.id;
+    botGrant.client.guilds.cache = guildCache;
+    botGrant.author.send = async payload => { botGrant.dmPayload = payload; };
+    await cmd.execute(botGrant);
+    const botSession = [...cmd._internal.sessions.keys()].at(-1);
+    const selectBotServer = makeInteraction(botGrant.member.id, [remote.guild.id]);
+    await assert.rejects(
+      () => cmd._internal.handleSelect(selectBotServer, { action: 'choose', rest: [botSession, '0'] }),
+      /cannot be granted to a bot/i,
+    );
+
+    const blockedCommand = makeCtx(cmd, '<@1568317536465068124>', blocked.guild);
+    blockedCommand.member.id = blocked.guild.ownerId;
+    await assert.rejects(() => cmd.execute(blockedCommand), /disabled in this server/i);
   });
 
   await run('help for a single command shows usage', async () => {
@@ -738,7 +848,7 @@ async function main() {
     assert.ok(JSON.stringify(assertValidCardPayload(unmorse.payloads[0])).includes('SOS'));
   });
 
-  await run('servers command owner-only DMs a paginated list without exposing names in channel', async () => {
+  await run('servers command DMs server lists to the bot owner and configured partner only', async () => {
     const guild = makeGuild({ id: 'g-servers' });
     const cmd = commands.getCommand('servers');
     const ctx = makeCtx(cmd, '', guild);
@@ -773,6 +883,13 @@ async function main() {
     assert.ok(dmText.includes('Invite unavailable'), 'servers without invite permissions are still listed');
     assert.strictEqual(ctx.payloads.length, 1);
     assert.ok(!JSON.stringify(ctx.payloads[0].json).includes('Server 0'), 'guild names stay in the owner DM');
+
+    const partnerCtx = makeCtx(cmd, '', guild);
+    partnerCtx.author.id = '1266041555865571410';
+    partnerCtx.client.guilds.cache = new Map(guilds.map(server => [server.id, server]));
+    partnerCtx.author.send = async payload => { dmPayload = payload; };
+    await cmd.execute(partnerCtx);
+    assert.ok(JSON.stringify(dmPayload).includes('12 servers'), 'the configured partner can privately inspect the server list');
 
     const outsider = makeCtx(cmd, '', guild);
     outsider.author.id = 'not-owner';
