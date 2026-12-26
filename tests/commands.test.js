@@ -183,6 +183,37 @@ async function main() {
     assert.ok(JSON.stringify(assertValidCardPayload(panel.payloads[0])).includes('#c1'));
   });
 
+  await run('messageCreate routes .ticket setup and replies with the dropdown', async () => {
+    const guild = makeGuild({ id: 'g-ticket-message', ownerId: 'owner1' });
+    const client = makeCtx(commands.getCommand('ticket'), 'setup', guild).client;
+    client.guilds.cache = new Map([[guild.id, guild]]);
+    const member = {
+      id: guild.ownerId,
+      user: { id: guild.ownerId, username: 'server-owner', bot: false },
+      permissions: { has: () => true, toArray: () => [] },
+      roles: { cache: new Map() },
+    };
+    let responsePayload = null;
+    const message = {
+      guild,
+      member,
+      author: member.user,
+      client,
+      content: '.ticket setup',
+      channelId: 'ticket-setup-channel',
+      channel: { id: 'ticket-setup-channel', topic: null, isTextBased: () => true },
+      createdTimestamp: Date.now(),
+      attachments: new Map(),
+      embeds: [],
+      system: false,
+      reply: async () => ({ edit: async payload => { responsePayload = payload; return { id: 'ticket-setup-response' }; } }),
+    };
+
+    await require('../src/events/messageCreate').execute(message);
+    assert.ok(responsePayload, 'the prefix message should receive a reply');
+    assert.ok(JSON.stringify(responsePayload).includes('ticketadmin:action'), 'the setup dropdown should be in the response');
+  });
+
   await run('.ggs lets authorized operators choose current or another bot server for the grant', async () => {
     const { Collection, PermissionFlagsBits } = require('discord.js');
     const makeGgsGuild = (id, name, ownerId) => {
