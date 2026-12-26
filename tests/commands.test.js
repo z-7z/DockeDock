@@ -212,6 +212,11 @@ async function main() {
     await require('../src/events/messageCreate').execute(message);
     assert.ok(responsePayload, 'the prefix message should receive a reply');
     assert.ok(JSON.stringify(responsePayload).includes('ticketadmin:action'), 'the setup dropdown should be in the response');
+    const setupCard = responsePayload.components?.[0]?.toJSON?.();
+    const actionRow = setupCard?.components?.find(component => component.type === 1);
+    assert.ok(actionRow, 'the setup dropdown must be sent inside an action row');
+    assert.strictEqual(actionRow.components.length, 1, 'the action row must contain the select menu');
+    assert.strictEqual(actionRow.components[0].type, 3, 'the action row child must be a string select menu');
   });
 
   await run('.ggs lets authorized operators choose current or another bot server for the grant', async () => {

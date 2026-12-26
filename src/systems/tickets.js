@@ -92,11 +92,11 @@ function buildPublicPanel(guild) {
       `**Available topics**\n${CATEGORIES.map(item => `• ${item.label} — ${item.description}`).join('\n')}`,
       '-# Do not share passwords, recovery codes or payment details in a ticket.',
     ],
-    rows: [select({
+    rows: [new ActionRowBuilder().addComponents(select({
       id: 'ticket:category',
       placeholder: 'Choose a ticket topic',
       options: CATEGORIES.map(item => ({ label: item.label, value: item.key, description: item.description })),
-    })],
+    }))],
     timestamp: true,
   });
 }
@@ -134,7 +134,7 @@ function buildAdminPanel(guild) {
     type: 'info', title: 'Docke Ticket Control Center', icon: 'gear', iconGuild: guild.id,
     body: '> Configure the support workflow with this dropdown. Setup actions are restricted to the configured support team, server owner or Administrators.',
     blocks: [body, 'New ticket topics are prebuilt: General support, Technical issue, Member report, Appeal, Partnership and Other.'],
-    rows: [setupActionMenu()], timestamp: true,
+    rows: [new ActionRowBuilder().addComponents(setupActionMenu())], timestamp: true,
   });
 }
 
@@ -163,7 +163,7 @@ function buildTicketCard(guild, ticket, statusNote = null) {
     icon: closed ? 'lock' : 'info',
     iconGuild: guild.id,
     body: `**${escapeText(ticket.subject, 100)}**\n${escapeText(ticket.details, 1200)}\n\nCategory: **${escapeText(category.label, 50)}** · Opened by <@${ticket.opener_id}>${ticket.claimed_by ? `\nClaimed by <@${ticket.claimed_by}>` : ''}${statusNote ? `\n\n${escapeText(statusNote, 300)}` : ''}`,
-    rows: [select({ id: `ticket:manage:${ticket.id}`, placeholder: 'Manage this ticket', options })],
+    rows: [new ActionRowBuilder().addComponents(select({ id: `ticket:manage:${ticket.id}`, placeholder: 'Manage this ticket', options }))],
     timestamp: true,
   });
 }

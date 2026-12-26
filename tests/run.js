@@ -372,7 +372,12 @@ async function main() {
       assert.ok(validation.componentsOk, `Components V2 limit: ${validation.components}`);
       assert.ok(validation.textOk, `Components V2 text limit: ${validation.textLength}`);
     }
-    assert.strictEqual(publicPanel.toJSON().components.some(component => component.type === 1), true);
+    for (const built of [publicPanel, adminPanel, ticketPanel]) {
+      const rows = built.toJSON().components.filter(component => component.type === 1);
+      assert.strictEqual(rows.length, 1, 'each ticket dropdown should have one action row');
+      assert.strictEqual(rows[0].components.length, 1, 'each action row should contain exactly one dropdown');
+      assert.strictEqual(rows[0].components[0].type, 3, 'each action row should contain a string select menu');
+    }
     assert.ok(JSON.stringify(publicPanel.toJSON()).includes('ticket:category'));
     assert.ok(JSON.stringify(adminPanel.toJSON()).includes('ticketadmin:action'));
     assert.ok(JSON.stringify(ticketPanel.toJSON()).includes('ticket:manage:123'));
